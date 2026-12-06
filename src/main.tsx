@@ -7,15 +7,17 @@ import './index.css';
 function Application() {
   return (
     <>
+      <div className="flex justify-end px-3 py-2 sm:px-5">
+        <a
+          href="https://wa.me/254729620384"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="rounded-lg bg-green-500 px-3 py-1.5 text-xs font-semibold text-purple-950 transition hover:bg-green-400 focus:outline-none focus:ring-2 focus:ring-green-700"
+        >
+          Contact to Register
+        </a>
+      </div>
       <App />
-      <a
-        href="https://wa.me/254729620384"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="fixed right-5 top-4 z-40 rounded-xl bg-green-500 px-4 py-2.5 text-sm font-bold text-purple-950 shadow-lg transition hover:bg-green-400 focus:outline-none focus:ring-2 focus:ring-white"
-      >
-        Contact to Register
-      </a>
     </>
   );
 }

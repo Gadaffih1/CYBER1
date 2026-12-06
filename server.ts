@@ -21,6 +21,7 @@ import {
   calculateSessionCharge,
   standalonePaymentGateway,
 } from './server/modules/billing/paymentGateway.interface.ts';
+import { registerTalkSasaRoutes } from './server/routes/talksasaRoutes.ts';
 
 const PORT = 3000;
 
@@ -98,11 +99,17 @@ async function bootstrapServer() {
   // ===========================================================================
   app.get('/api/v1/health', (_req, res) => {
     res.json({
-      service: 'GADSA Cyber Timer Central Control Engine',
+      service: 'GADSA Cyber Timer — TalkSasa Server Platform',
+      host: process.env.TALKSASA_HOST || 'talksasa-primary.gadsasystems.co.ke',
       status: 'operational',
       timestamp: new Date().toISOString(),
     });
   });
+
+  // ===========================================================================
+  // TALKSASA HOSTED AUTH, ACCESS, SETTINGS & DATA ROUTES
+  // ===========================================================================
+  registerTalkSasaRoutes(app);
 
   // ===========================================================================
   // OPERATOR-AUTHENTICATED CENTRAL CONTROL ENGINE REST APIs

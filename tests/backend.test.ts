@@ -6,6 +6,13 @@ import {
   standalonePaymentGateway,
   mpesaDarajaGateway,
 } from '../server/modules/billing/paymentGateway.interface.ts';
+import {
+  hashPassword,
+  issueTalkSasaToken,
+  revokeTalkSasaToken,
+  verifyPasswordHash,
+  verifyTalkSasaToken,
+} from '../server/security/talksasaAuth.ts';
 
 async function runTests() {
   console.log('Running GADSA Cyber Timer backend security, control, and billing tests...');
@@ -129,7 +136,26 @@ async function runTests() {
   const darajaUnconfigured = await mpesaDarajaGateway.processPayment();
   assert.equal(darajaUnconfigured.accepted, false, 'Unconfigured Daraja must not initiate payments');
 
-  console.log('ALL BACKEND TESTS PASSED (6/6 suites verified).');
+  // 7. TalkSasa Server Authentication (scrypt hashing, signed Bearer tokens, tamper & revocation)
+  const scryptHash = hashPassword('UnitTestOnly#991');
+  assert.equal(verifyPasswordHash('UnitTestOnly#991', scryptHash), true);
+  assert.equal(verifyPasswordHash('WrongPass#000', scryptHash), false);
+
+  const issued = issueTalkSasaToken({
+    uid: 'superadmin_sadc',
+    email: 'sadc@gadsasystems.co.ke',
+    displayName: 'Gadsa SADC Super Admin',
+    role: 'SUPER_ADMIN',
+    tenantId: 'gadsa-platform',
+  });
+  const verified = verifyTalkSasaToken(issued.token);
+  assert.equal(verified?.email, 'sadc@gadsasystems.co.ke');
+  assert.equal(verified?.role, 'SUPER_ADMIN');
+  assert.equal(verifyTalkSasaToken(`${issued.token}tampered`), null, 'Tampered token must fail');
+  revokeTalkSasaToken(issued.token);
+  assert.equal(verifyTalkSasaToken(issued.token), null, 'Revoked token must be rejected');
+
+  console.log('ALL BACKEND TESTS PASSED (7/7 suites verified).');
 }
 
 runTests().catch((err) => {

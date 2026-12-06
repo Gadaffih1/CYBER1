@@ -28,11 +28,17 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.email == 'sadc@gadsasystems.co.ke'
+      );
     }
 
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'gadmoz@gmail.com';
+      return isVerified() && (
+        request.auth.token.email == 'gadmoz@gmail.com' ||
+        request.auth.token.email == 'sadc@gadsasystems.co.ke'
+      );
     }
 
     function hasUserProfile() {

@@ -1,17 +1,26 @@
-import { auth } from '../lib/firebase';
-import type { AdminCommandType } from '../types/domain';
+import type { AdminCommandType, UserProfile } from '../types/domain';
+import { getActiveOperatorToken } from './sessionToken';
+
+export interface TalkSasaAuthStatus {
+  hostingProvider: string;
+  talksasaHost: string;
+  talksasaRegion: string;
+  storageEngine: string;
+  superAdminEmail: string;
+  configuredViaEnv: boolean;
+  claimed: boolean;
+  requiresFirstRunClaim: boolean;
+}
 
 async function authHeaders(): Promise<Record<string, string>> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Please sign in to perform this action.');
-  const token = await user.getIdToken();
+  const token = await getActiveOperatorToken();
   return {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
   };
 }
 
-async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
+export async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = await authHeaders();
   const res = await fetch(url, {
     ...init,
@@ -26,6 +35,55 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   }
   return data as T;
 }
+
+async function publicFetch<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init?.headers ?? {}),
+    },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed with HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export const talksasaAuthApi = {
+  getStatus() {
+    return publicFetch<TalkSasaAuthStatus>('/api/v1/auth/status');
+  },
+
+  claimSadcSuperAdmin(email: string, password: string) {
+    return publicFetch<{ token: string; user: UserProfile; hosting: TalkSasaAuthStatus }>(
+      '/api/v1/auth/sadc/claim',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      }
+    );
+  },
+
+  login(email: string, password: string) {
+    return publicFetch<{ token: string; user: UserProfile; hosting: TalkSasaAuthStatus }>(
+      '/api/v1/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      }
+    );
+  },
+
+  logout() {
+    return apiFetch<{ signedOut: boolean }>('/api/v1/auth/logout', { method: 'POST' });
+  },
+
+  me() {
+    return apiFetch<{ user: UserProfile; hosting: TalkSasaAuthStatus }>('/api/v1/auth/me');
+  },
+};
 
 export const backendApi = {
   getMonitoringSummary(tenantId?: string) {

@@ -27,3 +27,15 @@ INSERT INTO subscription_plans (code, name, billing_cycle, price, currency, work
     ('PRO_MONTHLY', 'Pro Multi-Branch Monthly', 'MONTHLY', 11500.00, 'KES', 50, 3, 15, 7, 'ADVANCED', TRUE),
     ('ENTERPRISE_ANNUAL', 'Enterprise Fleet Annual', 'ANNUAL', 180000.00, 'KES', 250, 15, 60, 14, 'ENTERPRISE', TRUE)
 ON CONFLICT (code) DO NOTHING;
+
+-- Seed Gadsa Systems SADC Super Admin identity (replace password_hash via Argon2id/scrypt CLI during production provisioning; never commit plaintext passwords)
+INSERT INTO users (tenant_id, email, full_name, password_hash, status, email_verified)
+SELECT NULL, 'sadc@gadsasystems.co.ke', 'Gadsa SADC Super Admin', 'REPLACE_WITH_ARGON2ID_HASH_ON_DEPLOY', 'ACTIVE', TRUE
+WHERE NOT EXISTS (SELECT 1 FROM users WHERE email = 'sadc@gadsasystems.co.ke');
+
+INSERT INTO user_roles (user_id, role_id)
+SELECT u.id, r.id
+FROM users u
+JOIN roles r ON r.code = 'SUPER_ADMIN'
+WHERE u.email = 'sadc@gadsasystems.co.ke'
+ON CONFLICT DO NOTHING;

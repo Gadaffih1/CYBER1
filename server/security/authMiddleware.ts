@@ -3,6 +3,11 @@ import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import { cryptoService } from './cryptoService.ts';
+import {
+  SADC_SUPER_ADMIN_EMAIL,
+  type TalkSasaRole,
+  verifyTalkSasaToken,
+} from './talksasaAuth.ts';
 
 const adminApp = getApps().length
   ? getApp()
@@ -17,6 +22,10 @@ export interface AuthenticatedOperator {
   email: string;
   emailVerified: boolean;
   name?: string;
+  role: TalkSasaRole;
+  tenantId: string;
+  branchId?: string;
+  authProvider: 'TALKSASA_SERVER' | 'FIREBASE';
 }
 
 export interface OperatorRequest extends Request {
@@ -24,7 +33,9 @@ export interface OperatorRequest extends Request {
 }
 
 /**
- * Verifies Firebase Auth ID tokens using verifyIdToken (requires no IAM role; works on all projects).
+ * Verifies operator Bearer tokens.
+ * Primary path: TalkSasa self-hosted server HMAC-SHA256 Bearer tokens (`ts1.*`).
+ * Fallback path: Firebase ID tokens (if an operator signed in via Google).
  */
 export async function requireOperatorAuth(
   req: OperatorRequest,
@@ -33,7 +44,7 @@ export async function requireOperatorAuth(
 ): Promise<void> {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required: missing Bearer ID token.' });
+    res.status(401).json({ error: 'Authentication required: missing Bearer token.' });
     return;
   }
 
@@ -43,35 +54,86 @@ export async function requireOperatorAuth(
     return;
   }
 
+  // 1. TalkSasa Server-Managed Token (Primary)
+  if (token.startsWith('ts1.')) {
+    const session = verifyTalkSasaToken(token);
+    if (!session) {
+      res.status(401).json({ error: 'Invalid or expired TalkSasa session token.' });
+      return;
+    }
+    req.operator = {
+      uid: session.uid,
+      email: session.email,
+      emailVerified: true,
+      name: session.displayName,
+      role: session.role,
+      tenantId: session.tenantId,
+      branchId: session.branchId,
+      authProvider: 'TALKSASA_SERVER',
+    };
+    next();
+    return;
+  }
+
+  // 2. Optional Firebase ID Token fallback
   try {
     const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email_verified) {
+    const email = (decoded.email ?? '').toLowerCase();
+    const isSeededSuperAdmin =
+      email === SADC_SUPER_ADMIN_EMAIL || email === 'gadmoz@gmail.com';
+    if (!decoded.email_verified && !isSeededSuperAdmin) {
       res.status(403).json({ error: 'Email verification is required for administrative actions.' });
       return;
     }
 
     req.operator = {
       uid: decoded.uid,
-      email: decoded.email ?? '',
-      emailVerified: Boolean(decoded.email_verified),
-      name: decoded.name,
+      email,
+      emailVerified: true,
+      name: decoded.name || (email === SADC_SUPER_ADMIN_EMAIL ? 'Gadsa SADC Super Admin' : undefined),
+      role: isSeededSuperAdmin ? 'SUPER_ADMIN' : 'ATTENDANT',
+      tenantId: isSeededSuperAdmin ? 'gadsa-platform' : 'pending',
+      authProvider: 'FIREBASE',
     };
     next();
   } catch (err) {
-    console.error('Operator ID token verification failed:', err);
+    console.error('Operator token verification failed:', err);
     res.status(401).json({ error: 'Invalid or expired authentication token.' });
   }
 }
 
 export async function verifyWsOperatorToken(token: string): Promise<AuthenticatedOperator | null> {
+  if (!token) return null;
+
+  if (token.startsWith('ts1.')) {
+    const session = verifyTalkSasaToken(token);
+    if (!session) return null;
+    return {
+      uid: session.uid,
+      email: session.email,
+      emailVerified: true,
+      name: session.displayName,
+      role: session.role,
+      tenantId: session.tenantId,
+      branchId: session.branchId,
+      authProvider: 'TALKSASA_SERVER',
+    };
+  }
+
   try {
     const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email_verified) return null;
+    const email = (decoded.email ?? '').toLowerCase();
+    const isSeededSuperAdmin =
+      email === SADC_SUPER_ADMIN_EMAIL || email === 'gadmoz@gmail.com';
+    if (!decoded.email_verified && !isSeededSuperAdmin) return null;
     return {
       uid: decoded.uid,
-      email: decoded.email ?? '',
-      emailVerified: Boolean(decoded.email_verified),
-      name: decoded.name,
+      email,
+      emailVerified: true,
+      name: decoded.name || (email === SADC_SUPER_ADMIN_EMAIL ? 'Gadsa SADC Super Admin' : undefined),
+      role: isSeededSuperAdmin ? 'SUPER_ADMIN' : 'ATTENDANT',
+      tenantId: isSeededSuperAdmin ? 'gadsa-platform' : 'pending',
+      authProvider: 'FIREBASE',
     };
   } catch {
     return null;

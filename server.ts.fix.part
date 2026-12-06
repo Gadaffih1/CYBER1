@@ -1,0 +1,29 @@
+import dotenv from 'dotenv';
+import http from 'node:http';
+import path from 'node:path';
+import express, { type Response } from 'express';
+import { WebSocketServer } from 'ws';
+import { z } from 'zod';
+import { createServer as createViteServer } from 'vite';
+import {
+  requireOperatorAuth,
+  verifyDeviceRequest,
+  verifyWsOperatorToken,
+  type OperatorRequest,
+} from './server/security/authMiddleware.ts';
+import { cryptoService } from './server/security/cryptoService.ts';
+import {
+  ADMIN_COMMANDS,
+  controlEngine,
+  type AdminCommandType,
+} from './server/modules/control/commandEngine.ts';
+import {
+  calculateSessionCharge,
+  standalonePaymentGateway,
+} from './server/modules/billing/paymentGateway.interface.ts';
+import { registerTalkSasaRoutes } from './server/routes/talksasaRoutes.ts';
+import { registerPublicRegistrationRoutes } from './server/routes/publicRegistrationRoutes.ts';
+import {
+  DEFAULT_ATTENDANT_PERMISSIONS,
+  talksasaStore,
+} from './server/storage/talksasaStore.ts';

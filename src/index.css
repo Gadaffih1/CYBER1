@@ -58,6 +58,97 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Keep layouts within the viewport, including on narrow mobile browsers. */
+html {
+  width: 100%;
+  min-width: 320px;
+  overflow-x: hidden; /* Fallback for browsers without overflow: clip. */
+}
+
+@supports (overflow: clip) {
+  html {
+    overflow-x: clip;
+  }
+}
+
+body,
+#root {
+  width: 100%;
+  min-width: 320px;
+}
+
+body {
+  margin: 0;
+}
+
+#root {
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+@supports (overflow: clip) {
+  #root {
+    overflow-x: clip;
+  }
+}
+
+/* Allow flex/grid children and long content to shrink instead of pushing the page wider. */
+main,
+section,
+article,
+aside,
+header,
+footer,
+nav,
+form {
+  min-width: 0;
+}
+
+img,
+svg,
+video,
+canvas {
+  max-width: 100%;
+}
+
+input,
+select,
+textarea,
+button {
+  max-width: 100%;
+}
+
+p,
+td,
+th,
+code,
+pre {
+  overflow-wrap: anywhere;
+}
+
+/* Keep wide data tables usable without making the whole page scroll sideways. */
+table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+@media (max-width: 640px) {
+  /* Stack/wrap app header content on phones rather than overlap the brand and navigation. */
+  #root header > div {
+    flex-wrap: wrap;
+  }
+
+  #root header > div > span {
+    white-space: normal;
+  }
+
+  #root header nav {
+    max-width: 100%;
+  }
+}
+
 @media print {
   body * {
     visibility: hidden;

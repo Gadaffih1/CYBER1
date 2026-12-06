@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 430" fill="none" role="img" aria-label="GADSA Cyber Timer — Smart Cyber Cafe Management">
+  <defs>
+    <linearGradient id="gadsaBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B44A8"/>
+      <stop offset="100%" stop-color="#072B7A"/>
+    </linearGradient>
+    <linearGradient id="gadsaPill" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0A3B99"/>
+      <stop offset="50%" stop-color="#0D47B8"/>
+      <stop offset="100%" stop-color="#082D7D"/>
+    </linearGradient>
+    <linearGradient id="gadsaGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFD000"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Crisp white emblem background -->
+  <rect width="640" height="430" rx="28" fill="#FFFFFF"/>
+
+  <!-- Golden Top Arc -->
+  <path d="M168 188 C118 118, 165 22, 275 18 C345 16, 396 42, 424 72" stroke="url(#gadsaGold)" stroke-width="11" stroke-linecap="round" fill="none"/>
+
+  <!-- Laptop Monitor Frame -->
+  <rect x="192" y="54" width="194" height="114" rx="14" fill="url(#gadsaBlue)"/>
+  <rect x="204" y="66" width="170" height="86" rx="7" fill="#FFFFFF"/>
+
+  <!-- Left Person Silhouette -->
+  <circle cx="242" cy="107" r="13" fill="url(#gadsaBlue)"/>
+  <path d="M214 146 C214 129, 226 122, 242 122 C254 122, 263 127, 267 136 L267 148 L214 148 Z" fill="url(#gadsaBlue)"/>
+
+  <!-- Right Person Silhouette -->
+  <circle cx="336" cy="107" r="13" fill="url(#gadsaBlue)"/>
+  <path d="M311 136 C315 127, 324 122, 336 122 C352 122, 364 129, 364 146 L364 148 L311 148 Z" fill="url(#gadsaBlue)"/>
+
+  <!-- Center Person with Headset -->
+  <path d="M265 102 C265 81, 277 71, 289 71 C301 71, 313 81, 313 102" stroke="url(#gadsaBlue)" stroke-width="6" stroke-linecap="round" fill="none"/>
+  <rect x="260" y="96" width="8" height="18" rx="4" fill="url(#gadsaBlue)"/>
+  <rect x="310" y="96" width="8" height="18" rx="4" fill="url(#gadsaBlue)"/>
+  <circle cx="289" cy="101" r="17" fill="url(#gadsaBlue)"/>
+  <path d="M312 110 C310 119, 300 121, 293 120" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+  <path d="M251 151 C251 131, 268 122, 289 122 C310 122, 327 131, 327 151 Z" fill="url(#gadsaBlue)"/>
+
+  <!-- Laptop Keyboard Base -->
+  <polygon points="185,172 390,172 406,196 168,196" fill="url(#gadsaBlue)"/>
+  <rect x="188" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="208" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="228" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="248" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="268" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="288" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="308" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="328" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="348" y="177" width="16" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="180" y="185" width="22" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="206" y="185" width="22" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="232" y="185" width="96" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="332" y="185" width="22" height="4" rx="1" fill="#FFFFFF"/>
+  <rect x="358" y="185" width="22" height="4" rx="1" fill="#FFFFFF"/>
+
+  <!-- Stopwatch Motion Lines -->
+  <path d="M518 106 L584 102 L522 114 Z" fill="url(#gadsaBlue)"/>
+  <path d="M516 124 L568 122 L518 131 Z" fill="url(#gadsaBlue)"/>
+  <path d="M510 142 L552 142 L512 148 Z" fill="url(#gadsaBlue)"/>
+
+  <!-- Stopwatch Outer Casing & Crown -->
+  <g transform="rotate(14 438 130)">
+    <rect x="424" y="42" width="28" height="14" rx="4" fill="url(#gadsaBlue)"/>
+    <rect x="432" y="54" width="12" height="10" fill="url(#gadsaBlue)"/>
+    <rect x="488" y="66" width="14" height="10" rx="3" transform="rotate(34 495 71)" fill="url(#gadsaBlue)"/>
+    <circle cx="438" cy="130" r="68" fill="#FFFFFF" stroke="url(#gadsaBlue)" stroke-width="14"/>
+    <!-- Clock Ticks -->
+    <line x1="438" y1="74" x2="438" y2="85" stroke="url(#gadsaBlue)" stroke-width="5" stroke-linecap="round"/>
+    <line x1="438" y1="175" x2="438" y2="186" stroke="url(#gadsaBlue)" stroke-width="5" stroke-linecap="round"/>
+    <line x1="382" y1="130" x2="393" y2="130" stroke="url(#gadsaBlue)" stroke-width="5" stroke-linecap="round"/>
+    <line x1="483" y1="130" x2="494" y2="130" stroke="url(#gadsaBlue)" stroke-width="5" stroke-linecap="round"/>
+    <line x1="398" y1="90" x2="406" y2="98" stroke="url(#gadsaBlue)" stroke-width="4" stroke-linecap="round"/>
+    <line x1="470" y1="98" x2="478" y2="90" stroke="url(#gadsaBlue)" stroke-width="4" stroke-linecap="round"/>
+    <line x1="398" y1="170" x2="406" y2="162" stroke="url(#gadsaBlue)" stroke-width="4" stroke-linecap="round"/>
+    <line x1="470" y1="162" x2="478" y2="170" stroke="url(#gadsaBlue)" stroke-width="4" stroke-linecap="round"/>
+    <!-- Stopwatch Hand -->
+    <polygon points="434,127 478,94 443,134" fill="url(#gadsaBlue)"/>
+    <circle cx="438" cy="130" r="10" fill="url(#gadsaBlue)"/>
+    <circle cx="438" cy="130" r="5" fill="#FFD000"/>
+  </g>
+
+  <!-- Dynamic Gold & Blue Swoosh Under Stopwatch -->
+  <path d="M380 212 C425 180, 502 162, 578 134 C512 178, 444 198, 380 212 Z" fill="url(#gadsaGold)"/>
+  <path d="M402 214 C452 192, 508 176, 560 148 C515 186, 466 204, 402 214 Z" fill="url(#gadsaBlue)"/>
+
+  <!-- GADSA Bold Wordmark -->
+  <text x="320" y="274" text-anchor="middle" font-family="'Plus Jakarta Sans', 'Arial Black', sans-serif" font-weight="900" font-size="78" letter-spacing="5" fill="url(#gadsaBlue)">GADSA</text>
+
+  <!-- Rounded Royal Blue & Gold Pill Banner: Cyber Timer -->
+  <rect x="34" y="286" width="572" height="72" rx="36" fill="url(#gadsaPill)" stroke="url(#gadsaGold)" stroke-width="6"/>
+  <text x="220" y="339" text-anchor="middle" font-family="'Plus Jakarta Sans', 'Segoe UI', sans-serif" font-weight="800" font-style="italic" font-size="54" fill="#FFFFFF">Cyber</text>
+  <text x="434" y="339" text-anchor="middle" font-family="'Plus Jakarta Sans', 'Segoe UI', sans-serif" font-weight="800" font-style="italic" font-size="54" fill="#FFD000">Timer</text>
+
+  <!-- Tagline -->
+  <text x="320" y="388" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif" font-weight="700" font-style="italic" font-size="22" fill="#0B3B91">Smart Cyber Cafe Management</text>
+
+  <!-- Bottom Control • Manage • Grow -->
+  <line x1="38" y1="412" x2="152" y2="412" stroke="url(#gadsaGold)" stroke-width="4" stroke-linecap="round"/>
+  <text x="320" y="418" text-anchor="middle" font-family="'Plus Jakarta Sans', sans-serif" font-weight="700" font-style="italic" font-size="20" fill="#0B3B91">Control  <tspan fill="#F59E0B">&#8226;</tspan>  Manage  <tspan fill="#F59E0B">&#8226;</tspan>  Grow</text>
+  <line x1="488" y1="412" x2="602" y2="412" stroke="url(#gadsaGold)" stroke-width="4" stroke-linecap="round"/>
+</svg>

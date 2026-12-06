@@ -1,4 +1,5 @@
 import type {
+  AttendantPermissions,
   AuditLog,
   Branch,
   Customer,
@@ -15,6 +16,7 @@ import type {
   UserProfile,
   Workstation,
   WorkstationCommand,
+  WorkstationInstallCode,
 } from '../types/domain';
 import { apiFetch, talksasaAuthApi } from './apiClient';
 
@@ -84,6 +86,7 @@ export async function registerBusinessTenant(input: {
   businessName: string;
   ownerName: string;
   ownerEmail: string;
+  ownerPassword?: string;
   phone: string;
   city: string;
   country: string;
@@ -183,10 +186,49 @@ export async function fetchTenantWorkspace(tenantId: string, includeCustomers = 
     expenses: ExpenseRecord[];
     policies: PolicyRule[];
     staff: UserProfile[];
+    installCodes: WorkstationInstallCode[];
     auditLogs: AuditLog[];
     notifications: PlatformNotification[];
   }>(
     `/api/v1/talksasa/tenants/${encodeURIComponent(tenantId)}/workspace?includeCustomers=${includeCustomers ? 'true' : 'false'}`
+  );
+}
+
+export async function generateWorkstationInstallCode(
+  tenantId: string,
+  payload: {
+    branchId: string;
+    label: string;
+    expiresInHours: number;
+    maxUses: number;
+  }
+) {
+  return apiFetch<{
+    code: WorkstationInstallCode;
+    quota: { limit: number; activeCount: number; remaining: number };
+  }>(`/api/v1/talksasa/tenants/${encodeURIComponent(tenantId)}/install-codes`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function revokeWorkstationInstallCode(tenantId: string, codeId: string) {
+  return apiFetch<{ revoked: boolean }>(
+    `/api/v1/talksasa/tenants/${encodeURIComponent(tenantId)}/install-codes/${encodeURIComponent(codeId)}/revoke`,
+    { method: 'POST' }
+  );
+}
+
+export async function fetchWindowsInstallerScript(
+  tenantId: string,
+  options?: { code?: string; branchName?: string }
+) {
+  const qs = new URLSearchParams();
+  if (options?.code) qs.set('code', options.code);
+  if (options?.branchName) qs.set('branchName', options.branchName);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  return apiFetch<{ filename: string; serverUrl: string; content: string }>(
+    `/api/v1/talksasa/tenants/${encodeURIComponent(tenantId)}/installer-script${query}`
   );
 }
 
@@ -213,6 +255,26 @@ export async function createTenantWorkstation(
     }
   );
   return id;
+}
+
+export async function updateTenantWorkstation(
+  tenantId: string,
+  workstationId: string,
+  updates: {
+    name?: string;
+    computerNumber?: number;
+    branchId?: string;
+    active?: boolean;
+    hourlyRateOverride?: number | null;
+  }
+) {
+  return apiFetch<{ workstation: Workstation }>(
+    `/api/v1/talksasa/tenants/${encodeURIComponent(tenantId)}/workstations/${encodeURIComponent(workstationId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }
+  );
 }
 
 export async function createPricingPackage(
@@ -268,6 +330,7 @@ export async function createStaffMember(
     role: 'BRANCH_MANAGER' | 'ATTENDANT';
     branchId: string;
     password?: string;
+    permissions?: Partial<AttendantPermissions>;
   }
 ) {
   const { id } = await apiFetch<{ id: string }>(
@@ -278,6 +341,26 @@ export async function createStaffMember(
     }
   );
   return id;
+}
+
+export async function updateStaffMember(
+  tenantId: string,
+  staffId: string,
+  updates: {
+    role?: 'BRANCH_MANAGER' | 'ATTENDANT';
+    branchId?: string;
+    status?: 'ACTIVE' | 'SUSPENDED';
+    permissions?: Partial<AttendantPermissions>;
+    password?: string;
+  }
+) {
+  return apiFetch<{ staff: UserProfile }>(
+    `/api/v1/talksasa/tenants/${encodeURIComponent(tenantId)}/staff/${encodeURIComponent(staffId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(updates),
+    }
+  );
 }
 
 export async function createExpenseRecord(

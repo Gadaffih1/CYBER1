@@ -58,7 +58,7 @@ export async function requireOperatorAuth(
   if (token.startsWith('ts1.')) {
     const session = verifyTalkSasaToken(token);
     if (!session) {
-      res.status(401).json({ error: 'Invalid or expired TalkSasa session token.' });
+      res.status(401).json({ error: 'Invalid or expired session token.' });
       return;
     }
     req.operator = {

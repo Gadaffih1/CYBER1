@@ -42,6 +42,7 @@ interface Props {
   tenant: Tenant;
   workstations: Workstation[];
   initialWorkstationId?: string;
+  onRefresh?: () => Promise<void>;
 }
 
 const CSHARP_PROJECTS = [
@@ -106,10 +107,18 @@ export const AgentProtocolConsole: React.FC<Props> = ({
   tenant,
   workstations,
   initialWorkstationId,
+  onRefresh,
 }) => {
   const [selectedWsId, setSelectedWsId] = useState<string>(
     initialWorkstationId || workstations[0]?.id || ''
   );
+
+  // Autonomous Windows Agent Enrollment via Owner Installation Code
+  const [enrollCode, setEnrollCode] = useState('');
+  const [enrollName, setEnrollName] = useState('');
+  const [enrollNumber, setEnrollNumber] = useState<string>('');
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollStatus, setEnrollStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     if (initialWorkstationId) {
@@ -578,12 +587,110 @@ export const AgentProtocolConsole: React.FC<Props> = ({
           type="button"
           onClick={handleDownloadEnrollment}
           disabled={!activeWs || downloadingConfig}
-          className="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0B1426] text-white text-xs font-medium hover:bg-[#162442] disabled:opacity-50 transition-colors cursor-pointer"
+          className="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-purple-800 text-yellow-300 text-xs font-semibold hover:bg-purple-900 disabled:opacity-50 transition-colors cursor-pointer"
         >
           <Download className="w-4 h-4" />
           {downloadingConfig ? 'Provisioning...' : 'Download enrollment.json'}
         </button>
       </div>
+
+      {/* Autonomous Enrollment Code Verification Bench */}
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!enrollCode.trim() || !enrollName.trim()) return;
+          setEnrolling(true);
+          setEnrollStatus(null);
+          try {
+            const res = await backendApi.enrollAgentWithCode({
+              installCode: enrollCode.trim(),
+              computerName: enrollName.trim(),
+              computerNumber: enrollNumber ? Number(enrollNumber) : undefined,
+              osVersion: 'Windows 11 Pro 23H2',
+              agentVersion: '1.4.2-win',
+            });
+            setEnrollCode('');
+            setEnrollName('');
+            setEnrollNumber('');
+            setEnrollStatus({
+              kind: 'ok',
+              text: `Enrolled ${res.workstation.name} (#${res.workstation.computerNumber}, ${res.workstation.deviceUid}) automatically into branch ${res.branchId}. Quota remaining: ${res.quotaRemaining} PC(s).`,
+            });
+            appendLog(
+              'OUT',
+              'Autonomous Enrollment Succeeded',
+              `POST /api/v1/agent/enroll registered ${res.workstation.name} (${res.workstation.deviceUid}) under tenant ${res.tenantId}.`
+            );
+            if (onRefresh) {
+              await onRefresh();
+            }
+            setSelectedWsId(res.workstation.id);
+          } catch (err) {
+            setEnrollStatus({
+              kind: 'err',
+              text: err instanceof Error ? err.message : 'Autonomous enrollment failed.',
+            });
+          } finally {
+            setEnrolling(false);
+          }
+        }}
+        className="bg-white border border-slate-200 rounded-xl p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Autonomous Windows Agent Enrollment (via Owner Installation Code)
+            </h3>
+            <p className="text-xs text-slate-500">
+              Calls <code className="font-mono">POST /api/v1/agent/enroll</code> just like{' '}
+              <code className="font-mono">GADSA.CyberTimer.Installer.exe --install-code</code> to
+              bind a new PC to your tenant &amp; branch without Super Admin intervention.
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+          <input
+            required
+            value={enrollCode}
+            onChange={(e) => setEnrollCode(e.target.value)}
+            placeholder="Installation Code (GCT-XXXX-XXXX-XXXX)"
+            className="sm:col-span-4 px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+          />
+          <input
+            required
+            value={enrollName}
+            onChange={(e) => setEnrollName(e.target.value)}
+            placeholder="Computer Name (e.g. PC-08)"
+            className="sm:col-span-4 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+          />
+          <input
+            type="number"
+            min={1}
+            value={enrollNumber}
+            onChange={(e) => setEnrollNumber(e.target.value)}
+            placeholder="PC # (auto)"
+            className="sm:col-span-2 px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg"
+          />
+          <button
+            type="submit"
+            disabled={enrolling}
+            className="sm:col-span-2 px-3 py-2 text-xs font-semibold text-white bg-green-600 hover:bg-green-500 disabled:opacity-50 rounded-lg cursor-pointer"
+          >
+            {enrolling ? 'Enrolling...' : 'Enroll PC'}
+          </button>
+        </div>
+        {enrollStatus && (
+          <div
+            className={`px-3 py-2 rounded-lg text-xs border ${
+              enrollStatus.kind === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-800'
+            }`}
+          >
+            {enrollStatus.text}
+          </div>
+        )}
+      </form>
 
       {/* Workstation Selector & Connection Controls */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
@@ -594,7 +701,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
           <select
             value={activeWs?.id || ''}
             onChange={(e) => setSelectedWsId(e.target.value)}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
           >
             {workstations.map((w) => (
               <option key={w.id} value={w.id}>
@@ -661,23 +768,28 @@ export const AgentProtocolConsole: React.FC<Props> = ({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Branded CustomerShell Preview (7 cols) */}
         <div className="lg:col-span-7">
-          <div className="rounded-2xl overflow-hidden border border-slate-800 bg-[#0B1426] text-white shadow-xl flex flex-col min-h-[480px]">
+          <div className="rounded-2xl overflow-hidden border border-purple-700/80 gadsa-hero-blend text-white shadow-xl flex flex-col min-h-[480px]">
             {/* Kiosk Header Bar */}
-            <div className="px-6 py-4 bg-[#070E1C] border-b border-slate-800 flex items-center justify-between">
+            <div className="px-6 py-4 gadsa-purple-grid border-b border-purple-700/80 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center">
-                  <ShieldCheck className="w-5 h-5 text-white" />
+                <div className="w-11 h-8 rounded-lg bg-white p-0.5 border border-yellow-300/80 flex items-center justify-center shrink-0">
+                  <img
+                    src="/assets/gadsa-cyber-timer-logo.svg"
+                    alt="GADSA Cyber Timer"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-contain"
+                  />
                 </div>
                 <div>
-                  <div className="text-xs font-bold tracking-widest text-blue-400 uppercase">
+                  <div className="text-xs font-bold tracking-widest text-yellow-300 uppercase">
                     GADSA CYBER TIMER
                   </div>
-                  <div className="text-sm font-semibold text-white">{tenant.businessName}</div>
+                  <div className="text-sm font-semibold text-yellow-100">{tenant.businessName}</div>
                 </div>
               </div>
               <div className="text-right">
-                <div className="text-xs text-slate-400">Workstation</div>
-                <div className="text-sm font-mono font-semibold text-white">
+                <div className="text-xs text-yellow-200/85">Workstation</div>
+                <div className="text-sm font-mono font-semibold text-yellow-300">
                   {activeWs ? `${activeWs.name} • PC-${String(activeWs.computerNumber).padStart(2, '0')}` : 'Unassigned'}
                 </div>
               </div>
@@ -687,7 +799,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
             <div className="flex-1 px-8 py-10 flex flex-col items-center justify-center text-center">
               {lockState === 'ACTIVE' ? (
                 <div className="space-y-5 w-full max-w-md">
-                  <div className="inline-flex items-center gap-2 text-emerald-400 text-xs font-semibold uppercase tracking-widest">
+                  <div className="inline-flex items-center gap-2 text-green-300 text-xs font-semibold uppercase tracking-widest">
                     <Unlock className="w-4 h-4" />
                     Authorized Customer Session Active
                   </div>
@@ -697,7 +809,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
                       isLowTime1m
                         ? 'text-rose-400'
                         : isLowTime5m
-                          ? 'text-amber-300'
+                          ? 'text-yellow-300'
                           : 'text-white'
                     }`}
                   >
@@ -717,21 +829,21 @@ export const AgentProtocolConsole: React.FC<Props> = ({
                   )}
 
                   <div className="grid grid-cols-2 gap-3 pt-2 text-left">
-                    <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-3">
-                      <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                    <div className="rounded-lg bg-purple-950/70 border border-purple-700/70 p-3">
+                      <div className="text-[11px] uppercase tracking-wider text-yellow-200/85">
                         Customer
                       </div>
                       <div className="text-sm font-medium text-white mt-0.5 truncate">
                         {customerName || 'Walk-in Session'}
                       </div>
                     </div>
-                    <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-3">
-                      <div className="text-[11px] uppercase tracking-wider text-slate-400">
+                    <div className="rounded-lg bg-purple-950/70 border border-purple-700/70 p-3">
+                      <div className="text-[11px] uppercase tracking-wider text-yellow-200/85">
                         Internet Policy
                       </div>
                       <div
                         className={`text-sm font-medium mt-0.5 ${
-                          internetAllowed ? 'text-emerald-400' : 'text-rose-400'
+                          internetAllowed ? 'text-green-300' : 'text-rose-300'
                         }`}
                       >
                         {internetAllowed ? 'Permitted' : 'Blocked by Policy'}
@@ -748,8 +860,8 @@ export const AgentProtocolConsole: React.FC<Props> = ({
                         : lockState === 'PAUSED'
                           ? 'bg-amber-950/70 border-amber-700 text-amber-300'
                           : lockState === 'MAINTENANCE'
-                            ? 'bg-slate-800 border-slate-600 text-slate-300'
-                            : 'bg-blue-950/70 border-blue-700 text-blue-400'
+                            ? 'bg-purple-900/70 border-purple-600 text-purple-200'
+                            : 'bg-purple-950/80 border-green-400/70 text-green-300'
                     }`}
                   >
                     {lockState === 'PAUSED' ? (
@@ -762,7 +874,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
                   </div>
 
                   <div className="space-y-2">
-                    <div className="text-xs font-semibold uppercase tracking-widest text-blue-400">
+                    <div className="text-xs font-semibold uppercase tracking-widest text-yellow-300">
                       {lockState === 'SUSPENDED'
                         ? 'Workstation Suspended'
                         : lockState === 'PAUSED'
@@ -774,7 +886,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
                     <h3 className="text-2xl font-bold text-white">
                       Welcome to {tenant.businessName}
                     </h3>
-                    <p className="text-sm text-slate-300 leading-relaxed">
+                    <p className="text-sm text-green-100/95 leading-relaxed">
                       {lockState === 'SUSPENDED'
                         ? 'This computer has been administratively suspended by management. Please use another available workstation.'
                         : lockState === 'PAUSED'
@@ -785,10 +897,10 @@ export const AgentProtocolConsole: React.FC<Props> = ({
                     </p>
                   </div>
 
-                  <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300 font-mono">
-                    <Monitor className="w-4 h-4 text-blue-400" />
+                  <div className="inline-flex items-center gap-3 px-4 py-2.5 rounded-lg bg-purple-950/80 border border-yellow-300/50 text-xs text-yellow-200 font-mono">
+                    <Monitor className="w-4 h-4 text-green-400" />
                     <span>
-                      Tell Attendant: <strong className="text-white">{activeWs?.name ?? 'PC-01'}</strong>
+                      Tell Attendant: <strong className="text-yellow-300">{activeWs?.name ?? 'PC-01'}</strong>
                     </span>
                   </div>
                 </div>
@@ -810,7 +922,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl flex flex-col overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-blue-600" />
+              <Terminal className="w-4 h-4 text-purple-700" />
               <h3 className="text-sm font-semibold text-slate-900">
                 Live Signed Protocol Trace
               </h3>
@@ -836,7 +948,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
                         log.direction === 'SECURITY'
                           ? 'text-rose-600'
                           : log.direction === 'IN'
-                            ? 'text-blue-600'
+                            ? 'text-purple-700'
                             : log.direction === 'OUT'
                               ? 'text-emerald-600'
                               : 'text-slate-600'
@@ -858,7 +970,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-center gap-2">
-            <FileCode2 className="w-5 h-5 text-blue-600" />
+            <FileCode2 className="w-5 h-5 text-purple-700" />
             <h3 className="text-sm font-semibold text-slate-900">
               Native C# .NET 8 Windows Agent Solution (8 Projects)
             </h3>
@@ -872,7 +984,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
             {CSHARP_PROJECTS.map((proj) => (
               <div key={proj.name} className="px-3.5 py-2.5">
                 <div className="text-xs font-mono font-semibold text-slate-900 flex items-center gap-1.5">
-                  <Cpu className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <Cpu className="w-3.5 h-3.5 text-purple-700 shrink-0" />
                   {proj.name}
                 </div>
                 <div className="text-xs text-slate-600 mt-0.5">{proj.role}</div>
@@ -883,7 +995,7 @@ export const AgentProtocolConsole: React.FC<Props> = ({
 
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex items-center gap-2">
-            <Shield className="w-5 h-5 text-blue-600" />
+            <Shield className="w-5 h-5 text-purple-700" />
             <h3 className="text-sm font-semibold text-slate-900">
               Windows 10/11 Physical &amp; VM Verification Checklist
             </h3>

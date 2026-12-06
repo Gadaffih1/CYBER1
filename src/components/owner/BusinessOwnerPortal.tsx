@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import type {
   AdminCommandType,
+  AttendantPermissions,
   AuditLog,
   Branch,
   Customer,
@@ -47,6 +48,7 @@ import type {
   UserProfile,
   Workstation,
   WorkstationCommand,
+  WorkstationInstallCode,
 } from '../../types/domain';
 import {
   createCustomerRecord,
@@ -55,10 +57,15 @@ import {
   createStaffMember,
   createTenantBranch,
   createTenantWorkstation,
+  fetchWindowsInstallerScript,
+  generateWorkstationInstallCode,
   markNotificationRead,
   persistCommandAndWorkstationMutation,
+  revokeWorkstationInstallCode,
   topUpCustomerBalance,
+  updateStaffMember,
   updateTenantRecord,
+  updateTenantWorkstation,
 } from '../../services/firestoreRepository';
 import { backendApi } from '../../services/apiClient';
 import { ReportsAndBIModule } from './ReportsAndBIModule';
@@ -121,6 +128,7 @@ interface Props {
   expenses: ExpenseRecord[];
   policies: PolicyRule[];
   staff: UserProfile[];
+  installCodes: WorkstationInstallCode[];
   auditLogs: AuditLog[];
   notifications: PlatformNotification[];
   liveCommands: Array<{ commandId: string; status: string; acknowledgedAt?: string; errorDetails?: string }>;
@@ -128,6 +136,16 @@ interface Props {
   onOpenAttendant: () => void;
   onOpenAgentConsole: (workstation: Workstation) => void;
 }
+
+const DEFAULT_STAFF_PERMS: AttendantPermissions = {
+  canStartSession: true,
+  canExtendSession: true,
+  canPauseResume: true,
+  canEndSession: true,
+  canLockUnlock: true,
+  canManageCustomers: true,
+  canRestartPc: false,
+};
 
 export const BusinessOwnerPortal: React.FC<Props> = ({
   tenant,
@@ -141,6 +159,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
   expenses,
   policies,
   staff,
+  installCodes,
   auditLogs,
   notifications,
   liveCommands,
@@ -157,6 +176,16 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
   const [selectedWsIds, setSelectedWsIds] = useState<string[]>([]);
   const [bulkBranchFilter, setBulkBranchFilter] = useState('ALL');
   const [provisionBundle, setProvisionBundle] = useState<Record<string, unknown> | null>(null);
+
+  // Autonomous installation code & workstation editing state
+  const [newCodeForm, setNewCodeForm] = useState({
+    branchId: branches[0]?.id || '',
+    label: 'Front Floor Batch',
+    expiresInHours: 24,
+    maxUses: 5,
+  });
+  const [editingWsId, setEditingWsId] = useState<string | null>(null);
+  const [editWsDraft, setEditWsDraft] = useState({ name: '', computerNumber: 1, branchId: '' });
 
   // Forms
   const [newWs, setNewWs] = useState({
@@ -176,7 +205,21 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
     timeBand: 'ALL_DAY' as NonNullable<PricingPackage['timeBand']>,
   });
   const [newCustomer, setNewCustomer] = useState({ fullName: '', phone: '', membershipCode: '', prepaidBalance: 0 });
-  const [newStaff, setNewStaff] = useState({ displayName: '', email: '', role: 'ATTENDANT' as 'ATTENDANT' | 'BRANCH_MANAGER', branchId: branches[0]?.id || '' });
+  const [newStaff, setNewStaff] = useState<{
+    displayName: string;
+    email: string;
+    password: string;
+    role: 'ATTENDANT' | 'BRANCH_MANAGER';
+    branchId: string;
+    permissions: AttendantPermissions;
+  }>({
+    displayName: '',
+    email: '',
+    password: '',
+    role: 'ATTENDANT',
+    branchId: branches[0]?.id || '',
+    permissions: { ...DEFAULT_STAFF_PERMS },
+  });
   const [newExpense, setNewExpense] = useState({
     category: 'INTERNET' as ExpenseRecord['category'],
     description: '',
@@ -192,6 +235,29 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
   });
 
   const currency = tenant.currency || 'KES';
+  const activeWorkstationCount = workstations.filter(
+    (w) => w.active !== false && w.registrationStatus !== 'DEACTIVATED'
+  ).length;
+  const remainingQuota = Math.max(0, tenant.workstationLimit - activeWorkstationCount);
+
+  const handleDownloadInstallerScript = async (code?: string, branchName?: string) => {
+    setBusy(true);
+    try {
+      const res = await fetchWindowsInstallerScript(tenant.id, { code, branchName });
+      const blob = new Blob([res.content], { type: 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      showBanner('ok', `Downloaded Windows 10/11 installer script (${res.filename}). Run in Elevated PowerShell on each PC.`);
+    } catch (err) {
+      showBanner('err', err instanceof Error ? err.message : 'Unable to generate Windows installer script.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     const id = window.setInterval(() => setTickOffset((t) => t + 1), 1000);
@@ -395,12 +461,12 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
   );
 
   return (
-    <div className="flex min-h-[calc(100vh-56px)] bg-slate-50">
-      {/* Dark Navy Sidebar */}
-      <aside className="w-64 shrink-0 bg-[#0B1426] text-slate-300 border-r border-slate-800 flex flex-col">
-        <div className="px-5 py-4 border-b border-slate-800/80">
-          <p className="text-xs font-medium text-blue-400 truncate">Business Owner Portal</p>
-          <p className="text-sm font-semibold text-white mt-0.5 truncate">{tenant.businessName}</p>
+    <div className="flex min-h-[calc(100vh-56px)]">
+      {/* Purple Sidebar */}
+      <aside className="w-64 shrink-0 bg-[#3B0764] text-purple-100 border-r border-purple-800/80 flex flex-col">
+        <div className="px-5 py-4 border-b border-purple-800/80">
+          <p className="text-xs font-semibold text-green-300 truncate">Business Owner Portal</p>
+          <p className="text-sm font-bold text-yellow-300 mt-0.5 truncate">{tenant.businessName}</p>
         </div>
         <nav className="flex-1 overflow-y-auto py-3 px-3 space-y-0.5">
           {OWNER_NAV.map((item) => {
@@ -411,10 +477,10 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                    ? 'bg-green-500 text-purple-950 font-semibold shadow-xs'
+                    : 'text-purple-100 hover:bg-purple-800/80 hover:text-yellow-300'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -423,11 +489,11 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
             );
           })}
         </nav>
-        <div className="p-3 border-t border-slate-800/80">
+        <div className="p-3 border-t border-purple-800/80">
           <button
             type="button"
             onClick={onOpenAttendant}
-            className="w-full py-2 px-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+            className="w-full py-2 px-3 text-xs font-semibold text-purple-950 bg-green-400 hover:bg-green-300 rounded-lg transition-colors cursor-pointer"
           >
             Open Fast Attendant POS
           </button>
@@ -436,21 +502,21 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
 
       <main className="flex-1 min-w-0 p-6 lg:p-8 overflow-y-auto">
         <div className="max-w-7xl mx-auto space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-purple-200/80">
             <div>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs font-medium text-purple-700">
                 {tenant.businessName} / {OWNER_NAV.find((n) => n.id === activeTab)?.label}
               </p>
-              <h1 className="text-2xl font-bold text-slate-900 mt-1">
+              <h1 className="text-2xl font-bold text-purple-950 mt-1">
                 {OWNER_NAV.find((n) => n.id === activeTab)?.label}
               </h1>
             </div>
             <button
               type="button"
               onClick={() => void onRefresh()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-purple-900 bg-white border border-purple-200 hover:bg-purple-50 rounded-lg cursor-pointer"
             >
-              <RefreshCw className="w-4 h-4" />
+              <RefreshCw className="w-4 h-4 text-green-600" />
               Sync Data
             </button>
           </div>
@@ -498,7 +564,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => setActiveTab('control')}
-                    className="text-xs font-medium text-blue-700 hover:underline"
+                    className="text-xs font-medium text-purple-700 hover:underline"
                   >
                     Open Computer Control Centre
                   </button>
@@ -537,7 +603,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onOpenAgentConsole(ws)}
-                          className="w-full py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg transition-colors"
+                          className="w-full py-1.5 text-xs font-medium text-purple-800 bg-purple-50 hover:bg-purple-100 rounded-lg transition-colors"
                         >
                           Connect Live Agent Protocol Console
                         </button>
@@ -549,170 +615,546 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
             </div>
           )}
 
-          {/* 2. WORKSTATIONS REGISTRY & WINDOWS AGENT PROVISIONING */}
+          {/* 2. AUTONOMOUS WORKSTATION INSTALLATION & DEVICE REGISTRY */}
           {activeTab === 'workstations' && (
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs">
-                    <tr>
-                      <th className="px-4 py-3 font-semibold">Computer</th>
-                      <th className="px-4 py-3 font-semibold">Device Identity</th>
-                      <th className="px-4 py-3 font-semibold">OS & Agent</th>
-                      <th className="px-4 py-3 font-semibold text-right">Windows Agent Setup</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {workstations.map((ws) => (
-                      <tr key={ws.id}>
-                        <td className="px-4 py-3">
-                          <p className="font-semibold text-slate-900">#{ws.computerNumber} {ws.name}</p>
-                          <p className="text-xs text-slate-500">{ws.lockState} · {ws.online ? 'Online' : 'Offline'}</p>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs text-slate-700">{ws.deviceUid}</td>
-                        <td className="px-4 py-3 text-xs text-slate-600">{ws.osVersion} · v{ws.agentVersion}</td>
-                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                const res = await backendApi.provisionWindowsAgent({
-                                  tenantId: tenant.id,
-                                  branchId: ws.branchId,
-                                  workstationId: ws.id,
-                                  deviceUid: ws.deviceUid,
-                                  computerNumber: ws.computerNumber,
-                                  businessName: tenant.businessName,
-                                });
-                                setProvisionBundle(res.enrollmentConfig);
-                              } catch (err) {
-                                showBanner('err', err instanceof Error ? err.message : 'Provisioning failed.');
-                              }
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Enrollment JSON
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenAgentConsole(ws)}
-                            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded-md"
-                          >
-                            Test Agent WS
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            <div className="space-y-6">
+              {/* Subscription Allowance & Autonomous Installer Banner */}
+              <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-bold text-slate-900">
+                      Autonomous Windows 10/11 Workstation Deployment
+                    </h2>
+                    <span className="text-xs font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                      {tenant.status} · Sub: {tenant.subscriptionStatus}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Generate time-limited installation codes, download the Windows 10/11 installer,
+                    and enroll computers independently—zero Super Admin approval required per PC.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="text-right">
+                    <p className="text-[11px] uppercase tracking-wider text-slate-500">
+                      Subscription Allowance
+                    </p>
+                    <p className="font-mono text-lg font-bold tabular-nums text-slate-900">
+                      {activeWorkstationCount} / {tenant.workstationLimit} Active PCs
+                    </p>
+                    <p className="text-xs text-slate-500">{remainingQuota} slot(s) remaining</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleDownloadInstallerScript()}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-yellow-300 bg-purple-800 hover:bg-purple-900 rounded-lg cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download Windows 10/11 Installer (.ps1)
+                  </button>
+                </div>
               </div>
 
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (!newWs.name.trim() || !newWs.deviceUid.trim()) return;
-                  if (workstations.length >= tenant.workstationLimit) {
-                    showBanner('err', `Workstation quota reached (${tenant.workstationLimit} PCs). Upgrade subscription plan.`);
-                    return;
-                  }
-                  setBusy(true);
-                  try {
-                    await createTenantWorkstation(tenant.id, {
-                      branchId: newWs.branchId || branches[0]?.id || 'br_main',
-                      computerNumber: Number(newWs.computerNumber),
-                      name: newWs.name.trim(),
-                      deviceUid: newWs.deviceUid.trim().replace(/[^a-zA-Z0-9_-]/g, '-'),
-                      osVersion: newWs.osVersion,
-                      agentVersion: '1.4.2-win',
-                      online: false,
-                      lockState: 'LOCKED',
-                      remainingSeconds: 0,
-                      paymentStatus: 'NONE',
-                    });
-                    setNewWs({
-                      branchId: branches[0]?.id || '',
-                      computerNumber: workstations.length + 2,
-                      name: '',
-                      deviceUid: '',
-                      osVersion: 'Windows 11 Pro 23H2',
-                    });
-                    await onRefresh();
-                    showBanner('ok', 'Windows workstation registered. Download Enrollment JSON for Install-GadsaAgent.ps1.');
-                  } catch (err) {
-                    showBanner('err', err instanceof Error ? err.message : 'Registration failed.');
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-                className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit"
-              >
-                <h3 className="text-base font-semibold text-slate-900">Register Windows Workstation</h3>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Branch</label>
-                  <select
-                    value={newWs.branchId || branches[0]?.id || ''}
-                    onChange={(e) => setNewWs({ ...newWs, branchId: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-                  >
-                    {branches.map((b) => (
-                      <option key={b.id} value={b.id}>{b.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">PC #</label>
-                    <input
-                      type="number"
-                      min={1}
-                      value={newWs.computerNumber}
-                      onChange={(e) => setNewWs({ ...newWs, computerNumber: Number(e.target.value) })}
-                      className="w-full px-2.5 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                    />
+              {/* Autonomous Time-Limited Installation Codes */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Business-Specific Installation Codes
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Every code auto-binds enrolled PCs to your tenant ID &amp; selected branch.
+                      </p>
+                    </div>
+                    <span className="text-xs font-mono text-slate-500">
+                      {installCodes.filter((c) => c.status === 'ACTIVE').length} active
+                    </span>
                   </div>
-                  <div className="col-span-2">
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Display Name</label>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs text-left">
+                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                        <tr>
+                          <th className="px-4 py-2.5 font-semibold">Code &amp; Label</th>
+                          <th className="px-4 py-2.5 font-semibold">Branch</th>
+                          <th className="px-4 py-2.5 font-semibold">Usage / Expiry</th>
+                          <th className="px-4 py-2.5 font-semibold">Status</th>
+                          <th className="px-4 py-2.5 font-semibold text-right">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {installCodes.length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                              No installation codes generated yet. Create a time-limited code to install the Windows agent on your PCs.
+                            </td>
+                          </tr>
+                        ) : (
+                          installCodes.map((ic) => (
+                            <tr key={ic.id}>
+                              <td className="px-4 py-3">
+                                <p className="font-mono font-bold text-slate-900">{ic.code}</p>
+                                <p className="text-slate-500">{ic.label}</p>
+                              </td>
+                              <td className="px-4 py-3 text-slate-700">
+                                {ic.branchName || branches.find((b) => b.id === ic.branchId)?.name || ic.branchId}
+                              </td>
+                              <td className="px-4 py-3 font-mono text-slate-600">
+                                <p>
+                                  {ic.usedCount} / {ic.maxUses} PCs
+                                </p>
+                                <p className="text-[11px] text-slate-500">
+                                  Exp: {ic.expiresAt.slice(0, 16).replace('T', ' ')}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3">
+                                <span
+                                  className={`font-semibold ${
+                                    ic.status === 'ACTIVE'
+                                      ? 'text-emerald-700'
+                                      : ic.status === 'REVOKED'
+                                        ? 'text-red-700'
+                                        : 'text-slate-500'
+                                  }`}
+                                >
+                                  {ic.status}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void navigator.clipboard?.writeText(ic.code);
+                                    showBanner('ok', `Copied installation code ${ic.code}.`);
+                                  }}
+                                  className="px-2 py-1 font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
+                                >
+                                  Copy
+                                </button>
+                                {ic.status === 'ACTIVE' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleDownloadInstallerScript(ic.code, ic.branchName)
+                                      }
+                                      className="px-2 py-1 font-medium text-purple-800 bg-purple-50 hover:bg-purple-100 rounded"
+                                    >
+                                      Installer .ps1
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={async () => {
+                                        setBusy(true);
+                                        try {
+                                          await revokeWorkstationInstallCode(tenant.id, ic.id);
+                                          await onRefresh();
+                                          showBanner('ok', `Revoked installation code ${ic.code}.`);
+                                        } catch (err) {
+                                          showBanner('err', err instanceof Error ? err.message : 'Revocation failed.');
+                                        } finally {
+                                          setBusy(false);
+                                        }
+                                      }}
+                                      className="px-2 py-1 font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded"
+                                    >
+                                      Revoke
+                                    </button>
+                                  </>
+                                )}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setBusy(true);
+                    try {
+                      const res = await generateWorkstationInstallCode(tenant.id, {
+                        branchId: newCodeForm.branchId || branches[0]?.id || '',
+                        label: newCodeForm.label.trim() || 'Branch Rollout',
+                        expiresInHours: Number(newCodeForm.expiresInHours),
+                        maxUses: Number(newCodeForm.maxUses),
+                      });
+                      await onRefresh();
+                      showBanner(
+                        'ok',
+                        `Generated code ${res.code.code} (up to ${res.code.maxUses} PCs, expires ${res.code.expiresAt.slice(0, 16).replace('T', ' ')}).`
+                      );
+                    } catch (err) {
+                      showBanner('err', err instanceof Error ? err.message : 'Unable to generate code.');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="bg-white border border-slate-200 rounded-xl p-5 space-y-3.5 h-fit"
+                >
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Generate Installation Code
+                  </h3>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Target Branch</label>
+                    <select
+                      value={newCodeForm.branchId || branches[0]?.id || ''}
+                      onChange={(e) => setNewCodeForm({ ...newCodeForm, branchId: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>{b.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Deployment Label</label>
                     <input
                       required
-                      value={newWs.name}
-                      onChange={(e) => setNewWs({ ...newWs, name: e.target.value })}
-                      placeholder="PC-07 Gaming Bay"
+                      value={newCodeForm.label}
+                      onChange={(e) => setNewCodeForm({ ...newCodeForm, label: e.target.value })}
+                      placeholder="e.g. CBD Wing B Batch"
                       className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
                     />
                   </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Unique Device UID</label>
-                  <input
-                    required
-                    value={newWs.deviceUid}
-                    onChange={(e) => setNewWs({ ...newWs, deviceUid: e.target.value })}
-                    placeholder="WIN11-SAV-PC07"
-                    className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Windows Edition</label>
-                  <select
-                    value={newWs.osVersion}
-                    onChange={(e) => setNewWs({ ...newWs, osVersion: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Expires In</label>
+                      <select
+                        value={newCodeForm.expiresInHours}
+                        onChange={(e) => setNewCodeForm({ ...newCodeForm, expiresInHours: Number(e.target.value) })}
+                        className="w-full px-2.5 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                      >
+                        <option value={1}>1 Hour</option>
+                        <option value={12}>12 Hours</option>
+                        <option value={24}>24 Hours</option>
+                        <option value={72}>3 Days</option>
+                        <option value={168}>7 Days</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Max PCs</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={Math.max(1, remainingQuota)}
+                        value={newCodeForm.maxUses}
+                        onChange={(e) => setNewCodeForm({ ...newCodeForm, maxUses: Number(e.target.value) })}
+                        className="w-full px-2.5 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy || remainingQuota <= 0}
+                    className="w-full py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 disabled:opacity-50 rounded-lg"
                   >
-                    <option value="Windows 11 Pro 23H2">Windows 11 Pro 23H2</option>
-                    <option value="Windows 11 Enterprise">Windows 11 Enterprise</option>
-                    <option value="Windows 10 Pro 22H2">Windows 10 Pro 22H2</option>
-                    <option value="Windows 10 Home 22H2">Windows 10 Home 22H2</option>
-                  </select>
+                    {remainingQuota <= 0 ? 'Subscription PC Limit Reached' : 'Generate Time-Limited Code'}
+                  </button>
+                </form>
+              </div>
+
+              {/* Registered Workstations Progress, Rename, Activate/Deactivate & Lock Test */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-slate-200">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Registered Workstations &amp; Agent Status
+                    </h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs">
+                        <tr>
+                          <th className="px-4 py-3 font-semibold">Computer &amp; Registration</th>
+                          <th className="px-4 py-3 font-semibold">Device Identity</th>
+                          <th className="px-4 py-3 font-semibold text-right">Autonomous Controls</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {workstations.map((ws) => {
+                          const isActive = ws.active !== false && ws.registrationStatus !== 'DEACTIVATED';
+                          const isEditing = editingWsId === ws.id;
+                          return (
+                            <tr key={ws.id} className={!isActive ? 'bg-slate-50/80 opacity-75' : ''}>
+                              <td className="px-4 py-3">
+                                {isEditing ? (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      value={editWsDraft.computerNumber}
+                                      onChange={(e) =>
+                                        setEditWsDraft({ ...editWsDraft, computerNumber: Number(e.target.value) })
+                                      }
+                                      className="w-16 px-2 py-1 text-xs font-mono border border-slate-300 rounded"
+                                    />
+                                    <input
+                                      value={editWsDraft.name}
+                                      onChange={(e) =>
+                                        setEditWsDraft({ ...editWsDraft, name: e.target.value })
+                                      }
+                                      className="w-32 px-2 py-1 text-xs border border-slate-300 rounded"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={async () => {
+                                        setBusy(true);
+                                        try {
+                                          await updateTenantWorkstation(tenant.id, ws.id, {
+                                            name: editWsDraft.name.trim(),
+                                            computerNumber: Number(editWsDraft.computerNumber),
+                                            branchId: editWsDraft.branchId || ws.branchId,
+                                          });
+                                          setEditingWsId(null);
+                                          await onRefresh();
+                                          showBanner('ok', `Updated ${editWsDraft.name} (#${editWsDraft.computerNumber}).`);
+                                        } catch (err) {
+                                          showBanner('err', err instanceof Error ? err.message : 'Rename failed.');
+                                        } finally {
+                                          setBusy(false);
+                                        }
+                                      }}
+                                      className="px-2 py-1 text-xs font-medium text-white bg-green-600 rounded"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingWsId(null)}
+                                      className="px-2 py-1 text-xs text-slate-600 hover:underline"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <p className="font-semibold text-slate-900">
+                                      #{ws.computerNumber} {ws.name}
+                                    </p>
+                                    <p className="text-xs text-slate-500">
+                                      {ws.registrationStatus || (ws.online ? 'ACTIVE' : 'PENDING_AGENT')} ·{' '}
+                                      {ws.lockState} · {ws.online ? 'Online' : 'Offline'}
+                                    </p>
+                                  </>
+                                )}
+                              </td>
+                              <td className="px-4 py-3">
+                                <p className="font-mono text-xs text-slate-700">{ws.deviceUid}</p>
+                                <p className="text-[11px] text-slate-500">
+                                  {ws.osVersion} · v{ws.agentVersion}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingWsId(ws.id);
+                                    setEditWsDraft({
+                                      name: ws.name,
+                                      computerNumber: ws.computerNumber,
+                                      branchId: ws.branchId,
+                                    });
+                                  }}
+                                  className="px-2 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded"
+                                >
+                                  Rename
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await updateTenantWorkstation(tenant.id, ws.id, { active: !isActive });
+                                      await onRefresh();
+                                      showBanner(
+                                        'ok',
+                                        `${ws.name} ${!isActive ? 'activated' : 'deactivated'} successfully.`
+                                      );
+                                    } catch (err) {
+                                      showBanner('err', err instanceof Error ? err.message : 'Status update failed.');
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                  className={`px-2 py-1 text-xs font-medium rounded ${
+                                    isActive
+                                      ? 'text-amber-800 bg-amber-50 hover:bg-amber-100'
+                                      : 'text-emerald-800 bg-emerald-50 hover:bg-emerald-100'
+                                  }`}
+                                >
+                                  {isActive ? 'Deactivate' : 'Activate'}
+                                </button>
+                                {isActive && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void sendSingleCommand(ws, 'LOCK')}
+                                      className="px-2 py-1 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded"
+                                    >
+                                      Test Lock
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void sendSingleCommand(ws, 'MAINTENANCE_MODE')}
+                                      className="px-2 py-1 text-xs font-medium text-purple-800 bg-purple-50 hover:bg-purple-100 rounded"
+                                    >
+                                      Test Unlock
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        try {
+                                          const res = await backendApi.provisionWindowsAgent({
+                                            tenantId: tenant.id,
+                                            branchId: ws.branchId,
+                                            workstationId: ws.id,
+                                            deviceUid: ws.deviceUid,
+                                            computerNumber: ws.computerNumber,
+                                            businessName: tenant.businessName,
+                                          });
+                                          setProvisionBundle(res.enrollmentConfig);
+                                        } catch (err) {
+                                          showBanner('err', err instanceof Error ? err.message : 'Provisioning failed.');
+                                        }
+                                      }}
+                                      className="px-2 py-1 text-xs font-medium text-purple-700 hover:bg-purple-50 rounded"
+                                    >
+                                      JSON
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenAgentConsole(ws)}
+                                      className="px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 rounded"
+                                    >
+                                      Agent WS
+                                    </button>
+                                  </>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!newWs.name.trim() || !newWs.deviceUid.trim()) return;
+                    if (remainingQuota <= 0) {
+                      showBanner('err', `Workstation quota reached (${tenant.workstationLimit} active PCs). Deactivate a PC or upgrade your plan.`);
+                      return;
+                    }
+                    setBusy(true);
+                    try {
+                      await createTenantWorkstation(tenant.id, {
+                        branchId: newWs.branchId || branches[0]?.id || 'br_main',
+                        computerNumber: Number(newWs.computerNumber),
+                        name: newWs.name.trim(),
+                        deviceUid: newWs.deviceUid.trim().replace(/[^a-zA-Z0-9_-]/g, '-'),
+                        osVersion: newWs.osVersion,
+                        agentVersion: '1.4.2-win',
+                        online: false,
+                        lockState: 'LOCKED',
+                        remainingSeconds: 0,
+                        paymentStatus: 'NONE',
+                      });
+                      setNewWs({
+                        branchId: branches[0]?.id || '',
+                        computerNumber: workstations.length + 2,
+                        name: '',
+                        deviceUid: '',
+                        osVersion: 'Windows 11 Pro 23H2',
+                      });
+                      await onRefresh();
+                      showBanner('ok', 'Windows workstation registered. Download Enrollment JSON or use an Install Code.');
+                    } catch (err) {
+                      showBanner('err', err instanceof Error ? err.message : 'Registration failed.');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit"
                 >
-                  Register Workstation
-                </button>
-              </form>
+                  <h3 className="text-base font-semibold text-slate-900">Manual PC Pre-Registration</h3>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Branch</label>
+                    <select
+                      value={newWs.branchId || branches[0]?.id || ''}
+                      onChange={(e) => setNewWs({ ...newWs, branchId: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>{b.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">PC #</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={newWs.computerNumber}
+                        onChange={(e) => setNewWs({ ...newWs, computerNumber: Number(e.target.value) })}
+                        className="w-full px-2.5 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                    <div className="col-span-2">
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Display Name</label>
+                      <input
+                        required
+                        value={newWs.name}
+                        onChange={(e) => setNewWs({ ...newWs, name: e.target.value })}
+                        placeholder="PC-07 Gaming Bay"
+                        className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Unique Device UID</label>
+                    <input
+                      required
+                      value={newWs.deviceUid}
+                      onChange={(e) => setNewWs({ ...newWs, deviceUid: e.target.value })}
+                      placeholder="WIN11-SAV-PC07"
+                      className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Windows Edition</label>
+                    <select
+                      value={newWs.osVersion}
+                      onChange={(e) => setNewWs({ ...newWs, osVersion: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="Windows 11 Pro 23H2">Windows 11 Pro 23H2</option>
+                      <option value="Windows 11 Enterprise">Windows 11 Enterprise</option>
+                      <option value="Windows 10 Pro 22H2">Windows 10 Pro 22H2</option>
+                      <option value="Windows 10 Home 22H2">Windows 10 Home 22H2</option>
+                    </select>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busy || remainingQuota <= 0}
+                    className="w-full py-2.5 text-sm font-medium text-white bg-green-600 hover:bg-green-500 disabled:opacity-50 rounded-lg"
+                  >
+                    Register Workstation
+                  </button>
+                </form>
+              </div>
             </div>
           )}
 
@@ -760,7 +1202,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                     onClick={() =>
                       executeBulkAction('LOCK', workstations.filter((w) => selectedWsIds.includes(w.id)))
                     }
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-[#0B1426] hover:bg-slate-800 disabled:opacity-40 rounded-lg"
+                    className="px-3 py-1.5 text-xs font-medium text-yellow-300 bg-purple-800 hover:bg-purple-900 disabled:opacity-40 rounded-lg"
                   >
                     Lock Selected
                   </button>
@@ -768,7 +1210,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                     type="button"
                     disabled={busy}
                     onClick={() => executeBulkAction('LOCK', visibleControlWorkstations)}
-                    className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                    className="px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
                   >
                     Lock All in Scope
                   </button>
@@ -828,7 +1270,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                     <div
                       key={ws.id}
                       className={`bg-white border rounded-xl p-5 space-y-4 ${
-                        selected ? 'border-blue-600 ring-1 ring-blue-600/30' : 'border-slate-200'
+                        selected ? 'border-purple-600 ring-1 ring-purple-600/30' : 'border-slate-200'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -843,7 +1285,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                                   : selectedWsIds.filter((id) => id !== ws.id)
                               )
                             }
-                            className="mt-1 rounded border-slate-300 text-blue-600"
+                            className="mt-1 rounded border-slate-300 text-purple-700"
                           />
                           <div>
                             <p className="font-semibold text-slate-900">
@@ -864,7 +1306,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
 
                       <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
                         <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'LOCK')} className="px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded">Lock</button>
-                        <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'ADD_TIME', { deltaMinutes: 15 })} className="px-2.5 py-1 text-xs font-medium bg-blue-50 hover:bg-blue-100 text-blue-800 rounded">+15m</button>
+                        <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'ADD_TIME', { deltaMinutes: 15 })} className="px-2.5 py-1 text-xs font-medium bg-purple-50 hover:bg-purple-100 text-purple-800 rounded">+15m</button>
                         <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'DEDUCT_TIME', { deltaMinutes: 10 })} className="px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded">-10m</button>
                         <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'PAUSE_TIMER')} className="px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded">Pause</button>
                         <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'RESUME_TIMER')} className="px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded">Resume</button>
@@ -873,7 +1315,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                         <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'MAINTENANCE_MODE')} className="px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded">Maintenance</button>
                         <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'RESTART')} className="px-2.5 py-1 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-800 rounded">Restart</button>
                         <button type="button" disabled={busy} onClick={() => sendSingleCommand(ws, 'SHUTDOWN')} className="px-2.5 py-1 text-xs font-medium bg-red-50 hover:bg-red-100 text-red-700 rounded">Shutdown</button>
-                        <button type="button" onClick={() => onOpenAgentConsole(ws)} className="px-2.5 py-1 text-xs font-medium text-blue-700 underline ml-auto">Agent Console</button>
+                        <button type="button" onClick={() => onOpenAgentConsole(ws)} className="px-2.5 py-1 text-xs font-medium text-purple-700 underline ml-auto">Agent Console</button>
                       </div>
                     </div>
                   );
@@ -914,7 +1356,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                                   : cmd.status === 'Failed' || cmd.status === 'Expired'
                                     ? 'text-red-700'
                                     : cmd.status === 'Delivered' || cmd.status === 'Acknowledged' || cmd.status === 'Executing'
-                                      ? 'text-blue-700'
+                                      ? 'text-purple-700'
                                       : 'text-amber-700'
                               }`}
                             >
@@ -1001,7 +1443,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                               await onRefresh();
                               showBanner('ok', `Added ${currency} 200 prepaid credit to ${c.fullName}.`);
                             }}
-                            className="px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded"
+                            className="px-2.5 py-1 text-xs font-medium text-purple-700 hover:bg-purple-50 rounded"
                           >
                             +{currency} 200
                           </button>
@@ -1035,62 +1477,239 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                 <input required placeholder="Full name" value={newCustomer.fullName} onChange={(e) => setNewCustomer({ ...newCustomer, fullName: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
                 <input placeholder="Phone (+254...)" value={newCustomer.phone} onChange={(e) => setNewCustomer({ ...newCustomer, phone: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
                 <input type="number" min={0} placeholder="Initial Prepaid Deposit" value={newCustomer.prepaidBalance} onChange={(e) => setNewCustomer({ ...newCustomer, prepaidBalance: Number(e.target.value) })} className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg" />
-                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Save Customer</button>
+                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg">Save Customer</button>
               </form>
             </div>
           )}
 
-          {/* 6. ATTENDANTS */}
+          {/* 6. ATTENDANTS & GRANULAR PERMISSIONS */}
           {activeTab === 'attendants' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <table className="w-full text-sm text-left">
-                  <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs">
-                    <tr>
-                      <th className="px-4 py-3 font-semibold">Staff Member</th>
-                      <th className="px-4 py-3 font-semibold">Role</th>
-                      <th className="px-4 py-3 font-semibold">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {staff.map((st) => (
-                      <tr key={st.id}>
-                        <td className="px-4 py-3">
-                          <p className="font-semibold text-slate-900">{st.displayName}</p>
-                          <p className="text-xs text-slate-500">{st.email}</p>
-                        </td>
-                        <td className="px-4 py-3 text-xs font-mono text-slate-700">{st.role}</td>
-                        <td className="px-4 py-3 text-xs font-semibold text-emerald-700">{st.status}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="px-5 py-3.5 border-b border-slate-200">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Attendant &amp; Branch Manager Accounts
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Authorised attendants operate workstations and customer sessions independently without Super Admin involvement.
+                  </p>
+                </div>
+                <div className="divide-y divide-slate-200">
+                  {staff.map((st) => {
+                    const perms = st.permissions ?? DEFAULT_STAFF_PERMS;
+                    const isEditable = st.role === 'ATTENDANT' || st.role === 'BRANCH_MANAGER';
+                    const permDefs: Array<{ key: keyof AttendantPermissions; label: string }> = [
+                      { key: 'canStartSession', label: 'Start Sessions' },
+                      { key: 'canExtendSession', label: 'Add/Deduct Time' },
+                      { key: 'canPauseResume', label: 'Pause/Resume' },
+                      { key: 'canEndSession', label: 'End Sessions' },
+                      { key: 'canLockUnlock', label: 'Lock/Unlock' },
+                      { key: 'canManageCustomers', label: 'Customers' },
+                      { key: 'canRestartPc', label: 'Restart PC' },
+                    ];
+
+                    return (
+                      <div key={st.id} className="p-4 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="font-semibold text-slate-900 text-sm">{st.displayName}</p>
+                            <p className="text-xs text-slate-500">
+                              {st.email} · <span className="font-mono">{st.role}</span>
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`text-xs font-semibold ${
+                                st.status === 'ACTIVE' ? 'text-emerald-700' : 'text-red-700'
+                              }`}
+                            >
+                              {st.status}
+                            </span>
+                            {isEditable && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={async () => {
+                                  setBusy(true);
+                                  try {
+                                    const nextStatus = st.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+                                    await updateStaffMember(tenant.id, st.id, { status: nextStatus });
+                                    await onRefresh();
+                                    showBanner('ok', `${st.displayName} is now ${nextStatus}.`);
+                                  } catch (err) {
+                                    showBanner('err', err instanceof Error ? err.message : 'Status update failed.');
+                                  } finally {
+                                    setBusy(false);
+                                  }
+                                }}
+                                className="px-2.5 py-1 text-xs font-medium border border-slate-200 rounded-md hover:bg-slate-50"
+                              >
+                                {st.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {isEditable && (
+                          <div className="flex flex-wrap gap-2 pt-1">
+                            {permDefs.map((pd) => {
+                              const enabled = Boolean(perms[pd.key]);
+                              return (
+                                <button
+                                  key={pd.key}
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await updateStaffMember(tenant.id, st.id, {
+                                        permissions: { ...perms, [pd.key]: !enabled },
+                                      });
+                                      await onRefresh();
+                                    } catch (err) {
+                                      showBanner('err', err instanceof Error ? err.message : 'Permission update failed.');
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                  className={`px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+                                    enabled
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                      : 'bg-slate-50 border-slate-200 text-slate-400 line-through'
+                                  }`}
+                                >
+                                  {pd.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!newStaff.displayName.trim() || !newStaff.email.trim()) return;
-                  await createStaffMember(tenant.id, {
-                    displayName: newStaff.displayName.trim(),
-                    email: newStaff.email.trim(),
-                    role: newStaff.role,
-                    branchId: newStaff.branchId || branches[0]?.id || '',
-                  });
-                  setNewStaff({ displayName: '', email: '', role: 'ATTENDANT', branchId: branches[0]?.id || '' });
-                  await onRefresh();
-                  showBanner('ok', 'Staff account added under tenant RBAC scope.');
+                  setBusy(true);
+                  try {
+                    await createStaffMember(tenant.id, {
+                      displayName: newStaff.displayName.trim(),
+                      email: newStaff.email.trim(),
+                      password: newStaff.password.trim(),
+                      role: newStaff.role,
+                      branchId: newStaff.branchId || branches[0]?.id || '',
+                      permissions: newStaff.permissions,
+                    });
+                    setNewStaff({
+                      displayName: '',
+                      email: '',
+                      password: '',
+                      role: 'ATTENDANT',
+                      branchId: branches[0]?.id || '',
+                      permissions: { ...DEFAULT_STAFF_PERMS },
+                    });
+                    await onRefresh();
+                    showBanner('ok', 'Staff account created with autonomous login credentials and assigned permissions.');
+                  } catch (err) {
+                    showBanner('err', err instanceof Error ? err.message : 'Unable to create staff account.');
+                  } finally {
+                    setBusy(false);
+                  }
                 }}
                 className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit"
               >
-                <h3 className="text-base font-semibold text-slate-900">Add Attendant / Manager</h3>
-                <input required placeholder="Full Name" value={newStaff.displayName} onChange={(e) => setNewStaff({ ...newStaff, displayName: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
-                <input required type="email" placeholder="Work Email" value={newStaff.email} onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
-                <select value={newStaff.role} onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value as 'ATTENDANT' | 'BRANCH_MANAGER' })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white">
-                  <option value="ATTENDANT">Attendant (POS & Session Control)</option>
-                  <option value="BRANCH_MANAGER">Branch Manager</option>
-                </select>
-                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Add Staff Member</button>
+                <h3 className="text-base font-semibold text-slate-900">Create Attendant / Manager</h3>
+                <input
+                  required
+                  placeholder="Full Name"
+                  value={newStaff.displayName}
+                  onChange={(e) => setNewStaff({ ...newStaff, displayName: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+                <input
+                  required
+                  type="email"
+                  placeholder="Work Email"
+                  value={newStaff.email}
+                  onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+                <input
+                  required
+                  type="password"
+                  minLength={8}
+                  placeholder="Login Password (min 8 chars)"
+                  value={newStaff.password}
+                  onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    value={newStaff.role}
+                    onChange={(e) =>
+                      setNewStaff({
+                        ...newStaff,
+                        role: e.target.value as 'ATTENDANT' | 'BRANCH_MANAGER',
+                      })
+                    }
+                    className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value="ATTENDANT">Attendant</option>
+                    <option value="BRANCH_MANAGER">Branch Manager</option>
+                  </select>
+                  <select
+                    value={newStaff.branchId || branches[0]?.id || ''}
+                    onChange={(e) => setNewStaff({ ...newStaff, branchId: e.target.value })}
+                    className="w-full px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1.5 pt-1 border-t border-slate-100">
+                  <p className="text-xs font-semibold text-slate-700">Assigned Permissions</p>
+                  <div className="grid grid-cols-2 gap-1.5 text-xs text-slate-700">
+                    {(
+                      [
+                        ['canStartSession', 'Start Paid Sessions'],
+                        ['canExtendSession', 'Add / Deduct Time'],
+                        ['canPauseResume', 'Pause / Resume'],
+                        ['canEndSession', 'End Sessions'],
+                        ['canLockUnlock', 'Lock / Unlock PCs'],
+                        ['canManageCustomers', 'Manage Customers'],
+                        ['canRestartPc', 'Restart PCs'],
+                      ] as Array<[keyof AttendantPermissions, string]>
+                    ).map(([key, label]) => (
+                      <label key={key} className="flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newStaff.permissions[key]}
+                          onChange={(e) =>
+                            setNewStaff({
+                              ...newStaff,
+                              permissions: { ...newStaff.permissions, [key]: e.target.checked },
+                            })
+                          }
+                          className="rounded border-slate-300 text-purple-700"
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="w-full py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 disabled:opacity-50 rounded-lg"
+                >
+                  Create Staff Account
+                </button>
               </form>
             </div>
           )}
@@ -1151,7 +1770,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                   <option value="OFF_PEAK">Off-Peak</option>
                   <option value="NIGHT_OWL">Night Owl</option>
                 </select>
-                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Save Package</button>
+                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg">Save Package</button>
               </form>
             </div>
           )}
@@ -1159,9 +1778,9 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
           {/* 8. PAYMENTS & RECONCILIATION */}
           {activeTab === 'payments' && (
             <div className="space-y-4">
-              <div className="bg-slate-900 text-slate-200 rounded-xl p-4 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-purple-950 text-yellow-100 border border-purple-800 rounded-xl p-4 text-xs flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  <strong className="text-white">Payment Architecture:</strong> Standalone Ledger Active (Cash, M-PESA, Paybill, Till, Prepaid). Pluggable <code className="font-mono text-blue-300">IPaymentGateway</code> & <code className="font-mono text-blue-300">IGadsaPosConnector</code> interfaces ready for M-PESA Daraja & GADSA POS when configured via server env vars.
+                  <strong className="text-white">Payment Architecture:</strong> Standalone Ledger Active (Cash, M-PESA, Paybill, Till, Prepaid). Pluggable <code className="font-mono text-green-300">IPaymentGateway</code> & <code className="font-mono text-green-300">IGadsaPosConnector</code> interfaces ready for M-PESA Daraja & GADSA POS when configured via server env vars.
                 </span>
               </div>
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -1257,7 +1876,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                 <input required placeholder="Expense description" value={newExpense.description} onChange={(e) => setNewExpense({ ...newExpense, description: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
                 <input required type="number" min={1} placeholder={`Amount (${currency})`} value={newExpense.amount || ''} onChange={(e) => setNewExpense({ ...newExpense, amount: Number(e.target.value) })} className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg" />
                 <input type="date" value={newExpense.incurredDate} onChange={(e) => setNewExpense({ ...newExpense, incurredDate: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
-                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Record Expense</button>
+                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg">Record Expense</button>
               </form>
             </div>
           )}
@@ -1308,7 +1927,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                 <input required placeholder="Code (e.g. KSM-01)" value={newBranch.code} onChange={(e) => setNewBranch({ ...newBranch, code: e.target.value })} className="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg" />
                 <input placeholder="Address" value={newBranch.address} onChange={(e) => setNewBranch({ ...newBranch, address: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
                 <input placeholder="Branch Manager" value={newBranch.managerName} onChange={(e) => setNewBranch({ ...newBranch, managerName: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
-                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Create Branch</button>
+                <button type="submit" className="w-full py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg">Create Branch</button>
               </form>
             </div>
           )}
@@ -1344,7 +1963,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                           await markNotificationRead(n.id);
                           await onRefresh();
                         }}
-                        className="text-xs font-medium text-blue-700 hover:underline"
+                        className="text-xs font-medium text-purple-700 hover:underline"
                       >
                         Mark Read
                       </button>
@@ -1405,7 +2024,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                 <label className="block text-xs font-medium text-slate-700 mb-1">Windows Lock Screen Welcome Message</label>
                 <textarea rows={3} value={bizSettings.welcomeMessage} onChange={(e) => setBizSettings({ ...bizSettings, welcomeMessage: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg" />
               </div>
-              <button type="submit" className="px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg">Save Settings</button>
+              <button type="submit" className="px-5 py-2.5 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg">Save Settings</button>
             </form>
           )}
         </div>
@@ -1437,7 +2056,7 @@ export const BusinessOwnerPortal: React.FC<Props> = ({
                   a.click();
                   URL.revokeObjectURL(url);
                 }}
-                className="px-4 py-2 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                className="px-4 py-2 text-xs font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
               >
                 Download JSON
               </button>

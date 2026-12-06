@@ -140,6 +140,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
     businessName: '',
     ownerName: '',
     ownerEmail: '',
+    ownerPassword: '',
     phone: '',
     city: 'Nairobi',
     country: 'Kenya',
@@ -258,6 +259,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
         businessName: newBiz.businessName.trim(),
         ownerName: newBiz.ownerName.trim() || 'Business Owner',
         ownerEmail: newBiz.ownerEmail.trim(),
+        ownerPassword: newBiz.ownerPassword.trim() || undefined,
         phone: newBiz.phone.trim(),
         city: newBiz.city.trim(),
         country: newBiz.country.trim(),
@@ -276,6 +278,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
         businessName: '',
         ownerName: '',
         ownerEmail: '',
+        ownerPassword: '',
         phone: '',
         city: 'Nairobi',
         country: 'Kenya',
@@ -284,7 +287,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
         status: 'PENDING_APPROVAL',
       });
       await onRefresh();
-      notify('ok', 'Business tenant registered and default branch provisioned in database.');
+      notify('ok', 'Business tenant registered with autonomous owner account and default branch.');
     } catch (err) {
       notify('err', err instanceof Error ? err.message : 'Registration failed.');
     } finally {
@@ -399,12 +402,12 @@ export const SuperAdminPortal: React.FC<Props> = ({
   const pendingTenants = tenants.filter((t) => t.status === 'PENDING_APPROVAL');
 
   return (
-    <div className="flex min-h-[calc(100vh-56px)] bg-slate-50">
-      {/* Dark Navy Sidebar */}
-      <aside className="w-64 shrink-0 bg-[#0B1426] text-slate-300 border-r border-slate-800 flex flex-col">
-        <div className="px-5 py-4 border-b border-slate-800/80">
-          <p className="text-xs font-medium text-blue-400">Gadsa Systems</p>
-          <p className="text-sm font-semibold text-white mt-0.5">Super Administrator Portal</p>
+    <div className="flex min-h-[calc(100vh-56px)]">
+      {/* Purple Sidebar */}
+      <aside className="w-64 shrink-0 bg-[#3B0764] text-purple-100 border-r border-purple-800/80 flex flex-col">
+        <div className="px-5 py-4 border-b border-purple-800/80">
+          <p className="text-xs font-semibold text-green-300">Gadsa Systems</p>
+          <p className="text-sm font-bold text-yellow-300 mt-0.5">Super Administrator Portal</p>
         </div>
         <nav className="flex-1 overflow-y-auto py-3 px-3 space-y-0.5">
           {NAV_ITEMS.map((item) => {
@@ -421,10 +424,10 @@ export const SuperAdminPortal: React.FC<Props> = ({
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                    ? 'bg-green-500 text-purple-950 font-semibold shadow-xs'
+                    : 'text-purple-100 hover:bg-purple-800/80 hover:text-yellow-300'
                 }`}
               >
                 <span className="flex items-center gap-2.5 truncate">
@@ -432,16 +435,23 @@ export const SuperAdminPortal: React.FC<Props> = ({
                   <span className="truncate">{item.label}</span>
                 </span>
                 {count > 0 && (
-                  <span className="text-xs font-mono tabular-nums text-blue-200">{count}</span>
+                  <span
+                    className={`text-xs font-mono tabular-nums ${
+                      active ? 'text-purple-950 font-bold' : 'text-yellow-300'
+                    }`}
+                  >
+                    {count}
+                  </span>
                 )}
               </button>
             );
           })}
         </nav>
-        <div className="p-4 border-t border-slate-800/80 text-xs text-slate-400">
-          <p className="font-medium text-slate-300">Privacy Boundary Enforced</p>
+        <div className="p-4 border-t border-purple-800/80 text-xs text-purple-200/90">
+          <p className="font-semibold text-yellow-300">SaaS Governance Boundary</p>
           <p className="mt-1 leading-relaxed">
-            Customer passwords, private PII, and live customer screens are inaccessible from Super Admin.
+            Super Admin manages approvals, subscriptions, and platform settings only. Approved
+            owners install agents, register PCs, and run attendant operations autonomously.
           </p>
         </div>
       </aside>
@@ -450,12 +460,12 @@ export const SuperAdminPortal: React.FC<Props> = ({
       <main className="flex-1 min-w-0 p-6 lg:p-8 overflow-y-auto">
         <div className="max-w-7xl mx-auto space-y-6">
           {/* Context Header */}
-          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-purple-200/80">
             <div>
-              <p className="text-xs text-slate-500">
+              <p className="text-xs font-medium text-purple-700">
                 Gadsa Systems / Super Admin / {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
               </p>
-              <h1 className="text-2xl font-bold text-slate-900 mt-1">
+              <h1 className="text-2xl font-bold text-purple-950 mt-1">
                 {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
               </h1>
             </div>
@@ -473,7 +483,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                       setBusy(false);
                     }
                   }}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors whitespace-nowrap"
+                  className="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg transition-colors whitespace-nowrap"
                 >
                   Initialize Commercial Fleet
                 </button>
@@ -481,7 +491,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowRegisterModal(true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-[#0B1426] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-yellow-300 bg-purple-800 hover:bg-purple-900 rounded-lg transition-colors whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
                 Register Business
@@ -518,7 +528,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
             <div className="space-y-6">
               {tenants.length === 0 ? (
                 <div className="bg-white border border-slate-200 rounded-xl p-10 text-center">
-                  <Building2 className="w-10 h-10 text-blue-600 mx-auto mb-3" />
+                  <Building2 className="w-10 h-10 text-purple-700 mx-auto mb-3" />
                   <h2 className="text-lg font-semibold text-slate-900">No Registered Businesses Yet</h2>
                   <p className="text-sm text-slate-600 max-w-md mx-auto mt-1 mb-5">
                     Your live Firestore database is ready. Register your first cyber cafe business manually or initialize a realistic 3-tenant commercial dataset to test all portals immediately.
@@ -527,7 +537,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => void onInitializeWorkspace()}
-                      className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                      className="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
                     >
                       Initialize Commercial Fleet
                     </button>
@@ -615,7 +625,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     placeholder="Search business, owner, or city..."
-                    className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-600/20 focus:border-purple-600"
                   />
                 </div>
                 <p className="text-xs text-slate-500 tabular-nums">{filteredTenants.length} businesses shown</p>
@@ -668,13 +678,6 @@ export const SuperAdminPortal: React.FC<Props> = ({
                             <p className="text-xs text-slate-500">Sub: {t.subscriptionStatus}</p>
                           </td>
                           <td className="px-4 py-3.5 text-right space-x-2 whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => onOpenTenantPortal(t.id, 'BUSINESS_OWNER')}
-                              className="px-2.5 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-md"
-                            >
-                              Owner Portal
-                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -757,7 +760,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                           await onRefresh();
                           notify('ok', `Approved ${t.businessName}. Tenant can now enroll Windows workstations.`);
                         }}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
                       >
                         <CheckCircle2 className="w-4 h-4" />
                         Approve Business
@@ -836,7 +839,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                               await onRefresh();
                               notify('ok', `Extended grace period for ${t.businessName}.`);
                             }}
-                            className="px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded"
+                            className="px-2.5 py-1 text-xs font-medium text-purple-700 hover:bg-purple-50 rounded"
                           >
                             +7d Grace
                           </button>
@@ -996,7 +999,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
+                  className="w-full py-2.5 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg transition-colors"
                 >
                   Save Subscription Plan
                 </button>
@@ -1097,7 +1100,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                  className="w-full py-2.5 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
                 >
                   Record & Activate Subscription
                 </button>
@@ -1255,7 +1258,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={() => backendApi.getMonitoringSummary().then(setGatewayStats)}
-                    className="text-xs font-medium text-blue-700 hover:underline"
+                    className="text-xs font-medium text-purple-700 hover:underline"
                   >
                     Poll Gateway
                   </button>
@@ -1297,11 +1300,11 @@ export const SuperAdminPortal: React.FC<Props> = ({
           {/* 11. TECHNICAL SUPPORT (PURPOSE-LIMITED AUDITED DIAGNOSTICS) */}
           {activeTab === 'support' && (
             <div className="space-y-6">
-              <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
-                <Lock className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-                <div className="text-sm text-blue-950">
+              <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 flex items-start gap-3">
+                <Lock className="w-5 h-5 text-purple-700 shrink-0 mt-0.5" />
+                <div className="text-sm text-purple-950">
                   <p className="font-semibold">Zero-Trust Privacy & Purpose-Limited Support Enforcement</p>
-                  <p className="text-xs text-blue-900 mt-1">
+                  <p className="text-xs text-purple-900 mt-1">
                     Super Admins never inherit access to customer passwords, private customer PII, or live customer screens. Enabling diagnostic telemetry requires a linked support ticket, explicit scope (`AGENT_TELEMETRY_ONLY` or `COMMAND_QUEUE_ONLY`), and written justification recorded in the immutable audit ledger.
                   </p>
                 </div>
@@ -1384,7 +1387,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                               await onRefresh();
                               notify('ok', 'Purpose-limited diagnostic grant logged to immutable audit trail.');
                             }}
-                            className="text-xs font-medium text-white bg-[#0B1426] hover:bg-slate-800 rounded-lg px-3 py-2"
+                            className="text-xs font-medium text-yellow-300 bg-purple-800 hover:bg-purple-900 rounded-lg px-3 py-2"
                           >
                             Save Audited Scope
                           </button>
@@ -1446,7 +1449,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                   </select>
                   <button
                     type="submit"
-                    className="w-full py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                    className="w-full py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
                   >
                     Create Support Ticket
                   </button>
@@ -1479,7 +1482,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
                           await markNotificationRead(n.id);
                           await onRefresh();
                         }}
-                        className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+                        className="text-xs font-medium text-purple-700 hover:underline whitespace-nowrap"
                       >
                         Mark Read
                       </button>
@@ -1558,7 +1561,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
               className="bg-white border border-slate-200 rounded-xl p-6 max-w-2xl space-y-5"
             >
               <div className="flex items-center gap-2.5 text-slate-900">
-                <ShieldCheck className="w-5 h-5 text-blue-600" />
+                <ShieldCheck className="w-5 h-5 text-purple-700" />
                 <h2 className="text-base font-semibold">Global Security & Command Governance</h2>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1626,7 +1629,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="px-5 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                className="px-5 py-2.5 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
               >
                 Save Platform Settings
               </button>
@@ -1679,6 +1682,20 @@ export const SuperAdminPortal: React.FC<Props> = ({
                   required
                   value={newBiz.ownerEmail}
                   onChange={(e) => setNewBiz({ ...newBiz, ownerEmail: e.target.value })}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Business Owner Initial Password (min 8 chars)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newBiz.ownerPassword}
+                  onChange={(e) => setNewBiz({ ...newBiz, ownerPassword: e.target.value })}
+                  placeholder="Set owner login password for autonomous portal access"
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
                 />
               </div>
@@ -1736,7 +1753,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                className="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
               >
                 Register Tenant
               </button>
@@ -1800,7 +1817,7 @@ export const SuperAdminPortal: React.FC<Props> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+                className="px-4 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
               >
                 Save Quotas
               </button>

@@ -28,5 +28,5 @@ export async function getActiveOperatorToken(): Promise<string> {
   if (fbUser) {
     return fbUser.getIdToken();
   }
-  throw new Error('Please sign in to TalkSasa server to perform this action.');
+  throw new Error('Please sign in to perform this action.');
 }

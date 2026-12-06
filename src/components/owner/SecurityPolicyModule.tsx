@@ -113,9 +113,9 @@ export const SecurityPolicyModule: React.FC<Props> = ({
   return (
     <div className="space-y-6">
       {/* Privacy & Windows Compatibility Banner */}
-      <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
-        <Lock className="w-5 h-5 text-blue-700 shrink-0 mt-0.5" />
-        <div className="text-xs text-blue-950 space-y-1">
+      <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 flex items-start gap-3">
+        <Lock className="w-5 h-5 text-purple-700 shrink-0 mt-0.5" />
+        <div className="text-xs text-purple-950 space-y-1">
           <p className="font-semibold text-sm">OS-Level Windows Enforcement & Customer Privacy Guarantee</p>
           <p>
             Restrictions are enforced natively by <code className="font-mono">GADSA.CyberTimer.WindowsPolicy</code> using supported Windows Group Policy, Defender Firewall, USBSTOR, and AppLocker/SRP mechanisms after verifying Windows 10/11 edition compatibility—never fragile JavaScript browser tricks. Keylogging, password capture, and covert customer surveillance are strictly prohibited.
@@ -127,7 +127,7 @@ export const SecurityPolicyModule: React.FC<Props> = ({
         {/* Policy Creator */}
         <form onSubmit={handleCreateAndDeploy} className="bg-white border border-slate-200 rounded-xl p-6 space-y-4 h-fit">
           <div className="flex items-center gap-2">
-            <ShieldCheck className="w-5 h-5 text-blue-600" />
+            <ShieldCheck className="w-5 h-5 text-purple-700" />
             <h3 className="text-base font-semibold text-slate-900">Deploy Security Policy</h3>
           </div>
 
@@ -241,7 +241,7 @@ export const SecurityPolicyModule: React.FC<Props> = ({
           <button
             type="submit"
             disabled={busy}
-            className="w-full inline-flex items-center justify-center gap-2 py-2.5 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg"
+            className="w-full inline-flex items-center justify-center gap-2 py-2.5 text-sm font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg"
           >
             <Send className="w-4 h-4" />
             Save & Deploy to Agents

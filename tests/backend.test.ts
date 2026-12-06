@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import assert from 'node:assert/strict';
 import { cryptoService } from '../server/security/cryptoService.ts';
 import { CentralWorkstationControlEngine } from '../server/modules/control/commandEngine.ts';
@@ -136,7 +139,7 @@ async function runTests() {
   const darajaUnconfigured = await mpesaDarajaGateway.processPayment();
   assert.equal(darajaUnconfigured.accepted, false, 'Unconfigured Daraja must not initiate payments');
 
-  // 7. TalkSasa Server Authentication (scrypt hashing, signed Bearer tokens, tamper & revocation)
+  // 7. Server Authentication (scrypt hashing, signed Bearer tokens, tamper & revocation)
   const scryptHash = hashPassword('UnitTestOnly#991');
   assert.equal(verifyPasswordHash('UnitTestOnly#991', scryptHash), true);
   assert.equal(verifyPasswordHash('WrongPass#000', scryptHash), false);
@@ -155,7 +158,133 @@ async function runTests() {
   revokeTalkSasaToken(issued.token);
   assert.equal(verifyTalkSasaToken(issued.token), null, 'Revoked token must be rejected');
 
-  console.log('ALL BACKEND TESTS PASSED (7/7 suites verified).');
+  // 8. Autonomous Tenant Workstation Installation, Quota Enforcement & Attendant Permissions
+  const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gadsa-tenant-test-'));
+  process.env.TALKSASA_DATA_DIR = tmpDataDir;
+  try {
+    const { talksasaStore } = await import('../server/storage/talksasaStore.ts');
+    const tenantId = talksasaStore.registerTenant(
+      {
+        businessName: 'Autonomous Cyber Hub',
+        ownerName: 'Jane Wanjiku',
+        ownerEmail: 'jane@autonomoushub.co.ke',
+        ownerPassword: 'OwnerPassword#2026',
+        phone: '+254700123456',
+        city: 'Nairobi',
+        country: 'Kenya',
+        planId: 'plan-starter',
+        planName: 'Starter Cyber',
+        workstationLimit: 2,
+        branchLimit: 1,
+        userLimit: 5,
+        monthlyFee: 3500,
+        gracePeriodDays: 7,
+        status: 'ACTIVE',
+        subscriptionStatus: 'ACTIVE',
+        currency: 'KES',
+      },
+      { uid: 'superadmin_sadc', email: 'sadc@gadsasystems.co.ke' }
+    );
+
+    // Business owner authenticates directly without Super Admin involvement
+    const ownerAuth = talksasaStore.authenticateCredentials(
+      'jane@autonomoushub.co.ke',
+      'OwnerPassword#2026'
+    );
+    assert.equal(ownerAuth?.role, 'BUSINESS_OWNER');
+    assert.equal(ownerAuth?.tenantId, tenantId);
+    const ownerActor = {
+      uid: ownerAuth!.uid,
+      email: ownerAuth!.email,
+      role: ownerAuth!.role,
+    };
+
+    const workspace = talksasaStore.getTenantWorkspace(tenantId, true);
+    const branchId = String(workspace.branches[0]?.id || '');
+    assert.ok(branchId, 'Default branch must be provisioned for tenant');
+
+    // Generate time-limited business-specific installation code bounded by device quota
+    const code = talksasaStore.generateInstallCode(
+      tenantId,
+      { branchId, label: 'Floor Rollout', maxUses: 5, expiresInHours: 24 },
+      ownerActor
+    );
+    assert.match(code.code, /^GCT-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    assert.equal(code.maxUses, 2, 'Install code maxUses must be clamped to tenant workstationLimit');
+
+    // Autonomous Windows agent enrollment binds workstation automatically to tenant & branch
+    const enrolled1 = talksasaStore.redeemInstallCodeAndEnrollDevice({
+      installCode: code.code,
+      computerName: 'HUB-PC-01',
+      computerNumber: 1,
+      osVersion: 'Windows 11 Pro (Build 22631)',
+      agentVersion: '1.4.0-win',
+    });
+    assert.equal(enrolled1.workstation.tenantId, tenantId);
+    assert.equal(enrolled1.workstation.branchId, branchId);
+    assert.equal(enrolled1.workstation.active, true);
+    assert.equal(enrolled1.quotaRemaining, 1);
+
+    // Owner renames, renumbers, and deactivates workstation independently
+    const updatedWs = talksasaStore.updateWorkstation(
+      tenantId,
+      String(enrolled1.workstation.id),
+      { name: 'VIP-PC-01', computerNumber: 10, active: false },
+      ownerActor
+    );
+    assert.equal(updatedWs.name, 'VIP-PC-01');
+    assert.equal(updatedWs.computerNumber, 10);
+    assert.equal(updatedWs.active, false);
+
+    // Revoking code blocks further enrollments
+    talksasaStore.revokeInstallCode(tenantId, code.id, ownerActor);
+    assert.throws(
+      () =>
+        talksasaStore.redeemInstallCodeAndEnrollDevice({
+          installCode: code.code,
+          computerName: 'HUB-PC-02',
+        }),
+      /revoked/i,
+      'Revoked install code must be rejected'
+    );
+
+    // Owner creates an attendant with granular permissions and updates them
+    const attendantId = talksasaStore.createStaffMember(tenantId, {
+      displayName: 'Peter Attendant',
+      email: 'peter@autonomoushub.co.ke',
+      password: 'AttendantPass#2026',
+      role: 'ATTENDANT',
+      branchId,
+      permissions: {
+        canStartSession: true,
+        canExtendSession: true,
+        canPauseResume: false,
+        canEndSession: true,
+        canLockUnlock: true,
+        canManageCustomers: true,
+        canRestartPc: false,
+      },
+    });
+    const attendantAuth = talksasaStore.authenticateCredentials(
+      'peter@autonomoushub.co.ke',
+      'AttendantPass#2026'
+    );
+    assert.equal(attendantAuth?.role, 'ATTENDANT');
+    assert.equal(attendantAuth?.tenantId, tenantId);
+    assert.equal(attendantAuth?.permissions?.canPauseResume, false);
+
+    const updatedAttendant = talksasaStore.updateStaffMember(
+      tenantId,
+      attendantId,
+      { permissions: { canPauseResume: true } },
+      ownerActor
+    );
+    assert.equal(updatedAttendant.permissions?.canPauseResume, true);
+  } finally {
+    fs.rmSync(tmpDataDir, { recursive: true, force: true });
+  }
+
+  console.log('ALL BACKEND TESTS PASSED (8/8 suites verified).');
 }
 
 runTests().catch((err) => {

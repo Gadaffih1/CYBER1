@@ -489,7 +489,7 @@ export const ReportsAndBIModule: React.FC<Props> = ({
             <button
               type="button"
               onClick={exportPrintableReport}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-green-600 hover:bg-green-500 rounded-lg whitespace-nowrap"
             >
               <Printer className="w-3.5 h-3.5" />
               Print / PDF
@@ -617,7 +617,7 @@ export const ReportsAndBIModule: React.FC<Props> = ({
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <FileText className="w-4 h-4 text-blue-600" />
+            <FileText className="w-4 h-4 text-purple-700" />
             <h3 className="text-sm font-semibold text-slate-900">{reportTable.title}</h3>
           </div>
           <span className="text-xs font-mono text-slate-500 tabular-nums">

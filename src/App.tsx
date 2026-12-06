@@ -4,9 +4,7 @@ import {
   Database,
   Lock,
   LogOut,
-  Monitor,
   RefreshCw,
-  Server,
   Shield,
   ShieldCheck,
   Terminal,
@@ -30,6 +28,7 @@ import type {
   UserProfile,
   Workstation,
   WorkstationCommand,
+  WorkstationInstallCode,
 } from './types/domain';
 import {
   fetchPlatformOverview,
@@ -46,6 +45,7 @@ import { SuperAdminPortal } from './components/super-admin/SuperAdminPortal';
 import { BusinessOwnerPortal } from './components/owner/BusinessOwnerPortal';
 import { AttendantPortal } from './components/attendant/AttendantPortal';
 import { AgentProtocolConsole } from './components/agent/AgentProtocolConsole';
+import { BrandLogo } from './components/BrandLogo';
 
 type PortalMode = 'SUPER_ADMIN' | 'BUSINESS_OWNER' | 'ATTENDANT' | 'AGENT_CONSOLE';
 
@@ -63,6 +63,7 @@ interface PlatformDataState {
 }
 
 interface TenantWorkspaceState {
+  tenant: Tenant | null;
   branches: Branch[];
   workstations: Workstation[];
   packages: PricingPackage[];
@@ -73,11 +74,14 @@ interface TenantWorkspaceState {
   expenses: ExpenseRecord[];
   policies: PolicyRule[];
   staff: UserProfile[];
+  installCodes: WorkstationInstallCode[];
+  auditLogs: AuditLog[];
+  notifications: PlatformNotification[];
 }
 
 const DEFAULT_SETTINGS: PlatformSettings = {
   id: 'global',
-  platformName: 'GADSA CYBER TIMER — TalkSasa Cloud',
+  platformName: 'GADSA CYBER TIMER',
   supportEmail: 'sadc@gadsasystems.co.ke',
   defaultGracePeriodDays: 7,
   commandExpirySeconds: 90,
@@ -101,6 +105,7 @@ const EMPTY_PLATFORM: PlatformDataState = {
 };
 
 const EMPTY_WORKSPACE: TenantWorkspaceState = {
+  tenant: null,
   branches: [],
   workstations: [],
   packages: [],
@@ -111,6 +116,9 @@ const EMPTY_WORKSPACE: TenantWorkspaceState = {
   expenses: [],
   policies: [],
   staff: [],
+  installCodes: [],
+  auditLogs: [],
+  notifications: [],
 };
 
 export default function App() {
@@ -166,6 +174,9 @@ export default function App() {
   }, [refreshAuthStatus]);
 
   const isSuperAdmin = userProfile?.role === 'SUPER_ADMIN';
+  const isOwnerOrManager =
+    userProfile?.role === 'BUSINESS_OWNER' || userProfile?.role === 'BRANCH_MANAGER';
+  const isAttendant = userProfile?.role === 'ATTENDANT';
 
   const loadPlatform = useCallback(async () => {
     if (!userProfile) return;
@@ -181,10 +192,14 @@ export default function App() {
         });
       } else if (userProfile.tenantId && userProfile.tenantId !== 'pending') {
         setSelectedTenantId(userProfile.tenantId);
-        setPortalMode(userProfile.role === 'ATTENDANT' ? 'ATTENDANT' : 'BUSINESS_OWNER');
+        setPortalMode((prev) => {
+          if (userProfile.role === 'ATTENDANT') return 'ATTENDANT';
+          if (prev === 'SUPER_ADMIN') return 'BUSINESS_OWNER';
+          return prev;
+        });
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to load TalkSasa platform data.');
+      setLoadError(err instanceof Error ? err.message : 'Unable to load platform data.');
     } finally {
       setLoadingPlatform(false);
     }
@@ -197,8 +212,8 @@ export default function App() {
   }, [userProfile, loadPlatform]);
 
   const selectedTenant = useMemo(
-    () => platformData.tenants.find((t) => t.id === selectedTenantId) || null,
-    [platformData.tenants, selectedTenantId]
+    () => workspaceData.tenant || platformData.tenants.find((t) => t.id === selectedTenantId) || null,
+    [workspaceData.tenant, platformData.tenants, selectedTenantId]
   );
 
   const loadWorkspace = useCallback(
@@ -206,21 +221,31 @@ export default function App() {
       if (!tenantId || !userProfile) return;
       setLoadingWorkspace(true);
       try {
-        const tenantObj = platformData.tenants.find((t) => t.id === tenantId);
-        const canReadCustomers =
-          !isSuperAdmin ||
-          tenantObj?.ownerUid === userProfile.uid ||
-          userProfile.tenantId === tenantId;
-
+        const canReadCustomers = !isSuperAdmin || userProfile.tenantId === tenantId;
         const ws = await fetchTenantWorkspace(tenantId, canReadCustomers);
-        setWorkspaceData(ws);
+        setWorkspaceData({
+          tenant: ws.tenant,
+          branches: ws.branches,
+          workstations: ws.workstations,
+          packages: ws.packages,
+          customers: ws.customers,
+          sessions: ws.sessions,
+          payments: ws.payments,
+          commands: ws.commands,
+          expenses: ws.expenses,
+          policies: ws.policies,
+          staff: ws.staff,
+          installCodes: ws.installCodes || [],
+          auditLogs: ws.auditLogs || [],
+          notifications: ws.notifications || [],
+        });
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : 'Unable to load business workspace.');
       } finally {
         setLoadingWorkspace(false);
       }
     },
-    [platformData.tenants, isSuperAdmin, userProfile]
+    [isSuperAdmin, userProfile]
   );
 
   useEffect(() => {
@@ -324,7 +349,7 @@ export default function App() {
       );
       setLoginPassword('');
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in failed on TalkSasa server.');
+      setAuthError(err instanceof Error ? err.message : 'Sign-in failed on the server.');
     } finally {
       setSigningIn(false);
     }
@@ -393,7 +418,7 @@ export default function App() {
       await initializeCommercialWorkspace();
       await loadPlatform();
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to initialize TalkSasa workspace.');
+      setLoadError(err instanceof Error ? err.message : 'Failed to initialize workspace.');
     } finally {
       setInitializingSeed(false);
     }
@@ -422,26 +447,26 @@ export default function App() {
     const isClaimMode = Boolean(authStatus?.requiresFirstRunClaim);
 
     return (
-      <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-center justify-center p-4">
-        <div className="w-full max-w-md rounded-2xl bg-white text-slate-900 shadow-2xl border border-slate-200 overflow-hidden">
-          <div className="px-6 py-4 bg-[#0B1426] text-white flex items-center justify-between">
+      <div className="fixed inset-0 z-50 bg-purple-950/75 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="w-full max-w-md rounded-2xl bg-white text-slate-900 shadow-2xl border border-purple-200 overflow-hidden">
+          <div className="px-6 py-4 gadsa-purple-grid text-yellow-300 flex items-center justify-between border-b border-purple-700">
             <div className="flex items-center gap-2.5">
-              <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center">
-                <Lock className="w-4 h-4 text-white" />
+              <div className="w-7 h-7 rounded-lg bg-green-500 flex items-center justify-center">
+                <Lock className="w-4 h-4 text-purple-950" />
               </div>
               <div>
-                <h3 className="text-sm font-bold tracking-wide">
+                <h3 className="text-sm font-bold tracking-wide text-yellow-300">
                   {isClaimMode ? 'SADC First-Run Server Claim' : 'SADC Super Admin Sign In'}
                 </h3>
-                <p className="text-[11px] text-slate-400">
-                  TalkSasa Host: {authStatus?.talksasaHost || 'talksasa-primary.gadsasystems.co.ke'}
+                <p className="text-[11px] text-yellow-200/90">
+                  Gadsa Systems Platform Console
                 </p>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setSadcModalOpen(false)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              className="p-1.5 rounded-lg text-yellow-200 hover:text-yellow-300 hover:bg-purple-800/80 cursor-pointer"
               aria-label="Close SADC modal"
             >
               <X className="w-4 h-4" />
@@ -450,11 +475,11 @@ export default function App() {
 
           <form onSubmit={handleSadcSubmit} className="p-6 space-y-4">
             {isClaimMode && (
-              <div className="rounded-lg bg-blue-50 border border-blue-200 px-3.5 py-2.5 text-xs text-blue-900 leading-relaxed">
-                <strong>One-time TalkSasa Server Setup:</strong> Set the Super Admin password for{' '}
+              <div className="rounded-lg bg-purple-50 border border-purple-200 px-3.5 py-2.5 text-xs text-purple-950 leading-relaxed">
+                <strong>One-time Server Setup:</strong> Set the Super Admin password for{' '}
                 <code className="font-mono font-semibold">{sadcEmail}</code>. It will be salted and
-                hashed with <code className="font-mono">scrypt</code> on the TalkSasa server and
-                this claim form will permanently lock once saved.
+                hashed with <code className="font-mono">scrypt</code> on the server and this claim
+                form will permanently lock once saved.
               </div>
             )}
 
@@ -465,7 +490,7 @@ export default function App() {
             )}
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">
+              <label className="block text-xs font-semibold text-purple-950">
                 Super Admin Email
               </label>
               <input
@@ -474,12 +499,12 @@ export default function App() {
                 readOnly={isClaimMode}
                 value={sadcEmail}
                 onChange={(e) => setSadcEmail(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full rounded-lg border border-purple-200 bg-purple-50/40 px-3 py-2 text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-slate-700">
+              <label className="block text-xs font-semibold text-purple-950">
                 {isClaimMode ? 'Set Super Admin Password' : 'Password'}
               </label>
               <input
@@ -494,13 +519,13 @@ export default function App() {
                     ? 'Enter your Super Admin password (min 8 chars)'
                     : 'Enter SADC Super Admin password'
                 }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full rounded-lg border border-purple-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500"
               />
             </div>
 
             {isClaimMode && (
               <div className="space-y-1.5">
-                <label className="block text-xs font-semibold text-slate-700">
+                <label className="block text-xs font-semibold text-purple-950">
                   Confirm Super Admin Password
                 </label>
                 <input
@@ -511,7 +536,7 @@ export default function App() {
                   value={sadcConfirmPassword}
                   onChange={(e) => setSadcConfirmPassword(e.target.value)}
                   placeholder="Re-enter password to confirm"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="w-full rounded-lg border border-purple-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500"
                 />
               </div>
             )}
@@ -519,10 +544,10 @@ export default function App() {
             <button
               type="submit"
               disabled={sadcBusy}
-              className="w-full py-2.5 rounded-xl bg-[#0B1426] text-white text-sm font-semibold hover:bg-[#162442] disabled:opacity-60 transition-colors cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-green-600 text-white text-sm font-semibold hover:bg-green-500 disabled:opacity-60 transition-colors cursor-pointer"
             >
               {sadcBusy
-                ? 'Authenticating on TalkSasa...'
+                ? 'Authenticating...'
                 : isClaimMode
                   ? 'Save Password & Enter Super Admin'
                   : 'Sign In to Super Admin'}
@@ -535,77 +560,48 @@ export default function App() {
 
   if (statusLoading) {
     return (
-      <div className="min-h-screen bg-[#0B1426] flex items-center justify-center text-white">
-        <div className="flex items-center gap-3 text-sm text-slate-300">
-          <RefreshCw className="w-4 h-4 animate-spin text-blue-400" />
-          <span>Connecting to TalkSasa Host &amp; Servers...</span>
+      <div className="min-h-screen gadsa-hero-blend flex items-center justify-center text-yellow-300">
+        <div className="flex items-center gap-3 text-sm text-yellow-200">
+          <RefreshCw className="w-4 h-4 animate-spin text-green-400" />
+          <span>Connecting to GADSA Cyber Timer Servers...</span>
         </div>
       </div>
     );
   }
 
-  // Unauthenticated Sign-In Gate (TalkSasa Self-Hosted Auth)
+  // Unauthenticated Sign-In Gate
   if (!userProfile) {
     return (
-      <div className="min-h-screen bg-[#0B1426] text-white flex flex-col justify-between">
-        <div className="max-w-6xl w-full mx-auto px-6 py-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center">
-              <ShieldCheck className="w-5 h-5 text-white" />
-            </div>
-            <div>
-              <div className="text-sm font-bold tracking-wide text-white">GADSA CYBER TIMER</div>
-              <div className="text-[11px] text-slate-400">Gadsa Systems Commercial SaaS</div>
-            </div>
+      <div className="min-h-screen gadsa-hero-blend text-white flex flex-col justify-between">
+        {/* Top Purple Grid Bar with Yellow Text & Attached Logo */}
+        <header className="w-full gadsa-purple-grid border-b border-purple-700/80 text-yellow-300">
+          <div className="max-w-6xl w-full mx-auto px-6 py-4 flex items-center justify-between gap-4">
+            <BrandLogo variant="header" />
+            <span className="text-xs text-yellow-200 font-mono whitespace-nowrap">
+              Multi-Tenant Control Platform
+            </span>
           </div>
-          <div className="flex items-center gap-2 text-xs text-slate-400 font-mono">
-            <Server className="w-3.5 h-3.5 text-blue-400" />
-            <span>{authStatus?.talksasaHost || 'talksasa-primary.gadsasystems.co.ke'}</span>
-          </div>
-        </div>
+        </header>
 
         <main className="max-w-5xl w-full mx-auto px-6 py-12 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
           <div className="lg:col-span-7 space-y-6">
+            <BrandLogo variant="hero" />
             <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white leading-tight">
               Commercial Cyber Cafe Billing, Workstation Control &amp; Policy Security
             </h1>
-            <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl">
-              Hosted and managed directly on TalkSasa servers with strict multi-tenant data
+            <p className="text-sm sm:text-base text-green-100/95 leading-relaxed max-w-xl">
+              Hosted and managed directly on dedicated servers with strict multi-tenant data
               isolation, payment-before-unlock workstation control, native Windows 10/11 agent
               enforcement, and 18 exportable business intelligence reports.
             </p>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-              <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-4">
-                <Server className="w-5 h-5 text-blue-400 mb-2" />
-                <div className="text-xs font-semibold text-white">TalkSasa Hosted</div>
-                <p className="text-xs text-slate-400 mt-1">
-                  All data, settings, access controls, and auth stored on TalkSasa servers.
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-4">
-                <Monitor className="w-5 h-5 text-blue-400 mb-2" />
-                <div className="text-xs font-semibold text-white">Windows 10/11 Agent</div>
-                <p className="text-xs text-slate-400 mt-1">
-                  Native .NET 8 Worker Service, WPF Kiosk Lock Shell, and OS policy engine.
-                </p>
-              </div>
-              <div className="rounded-xl bg-slate-900/80 border border-slate-800 p-4">
-                <Shield className="w-5 h-5 text-blue-400 mb-2" />
-                <div className="text-xs font-semibold text-white">HMAC-Signed Control</div>
-                <p className="text-xs text-slate-400 mt-1">
-                  16 authenticated commands with anti-replay nonces and live ACKs.
-                </p>
-              </div>
-            </div>
           </div>
 
           <div className="lg:col-span-5">
-            <div className="rounded-2xl bg-white text-slate-900 p-8 shadow-2xl border border-slate-200 space-y-5">
+            <div className="rounded-2xl bg-white text-slate-900 p-8 shadow-2xl border-2 border-purple-300/60 space-y-5">
               <div>
-                <h2 className="text-lg font-bold text-slate-900">Operator Sign In</h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Sign in with your business owner, branch manager, or attendant account hosted on
-                  TalkSasa servers.
+                <h2 className="text-lg font-bold text-purple-950">Operator Sign In</h2>
+                <p className="text-xs text-slate-600 mt-1">
+                  Sign in with your business owner, branch manager, or attendant account.
                 </p>
               </div>
 
@@ -617,7 +613,7 @@ export default function App() {
 
               <form onSubmit={handleOperatorLogin} className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">
+                  <label className="block text-xs font-semibold text-purple-950">
                     Operator Email
                   </label>
                   <input
@@ -626,12 +622,12 @@ export default function App() {
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
                     placeholder="operator@yourcybercafe.co.ke"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full rounded-lg border border-purple-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500"
                   />
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-slate-700">Password</label>
+                  <label className="block text-xs font-semibold text-purple-950">Password</label>
                   <input
                     type="password"
                     required
@@ -640,129 +636,130 @@ export default function App() {
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="Enter your password"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    className="w-full rounded-lg border border-purple-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={signingIn}
-                  className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-[#0B1426] text-white text-sm font-semibold hover:bg-[#162442] disabled:opacity-60 transition-colors cursor-pointer"
+                  className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-gradient-to-r from-green-600 via-emerald-600 to-purple-700 text-white text-sm font-semibold hover:from-green-500 hover:to-purple-600 disabled:opacity-60 transition-colors cursor-pointer"
                 >
-                  <ShieldCheck className="w-4 h-4 text-blue-400" />
+                  <ShieldCheck className="w-4 h-4 text-yellow-300" />
                   {signingIn ? 'Authenticating...' : 'Sign In'}
                 </button>
               </form>
 
               <p className="text-[11px] text-slate-500 leading-relaxed">
-                Secured on {authStatus?.hostingProvider || 'TalkSasa Host & Servers'} with salted{' '}
-                <code className="font-mono">scrypt</code> credentials and server-verified bearer
-                sessions.
+                Secured with salted <code className="font-mono">scrypt</code> credentials and
+                server-verified bearer sessions.
               </p>
             </div>
           </div>
         </main>
 
-        <footer className="max-w-6xl w-full mx-auto px-6 py-5 border-t border-slate-800/80 text-xs text-slate-500 flex items-center justify-between gap-4">
-          <span>
-            &copy; {new Date().getFullYear()} Gadsa Systems &middot; Hosted on TalkSasa Servers
-          </span>
-          <button
-            type="button"
-            onClick={() => void handleOpenSadc()}
-            className="px-2.5 py-1 rounded-md border border-slate-700 bg-slate-900/90 text-[11px] font-mono font-semibold tracking-wider text-slate-300 hover:text-white hover:border-blue-500 hover:bg-blue-600/20 transition-colors cursor-pointer"
-            title="SADC Super Admin Access"
-          >
-            SADC
-          </button>
+        {/* Bottom Purple Grid Footer with Yellow Text, Attached Logo & SADC Button */}
+        <footer className="w-full gadsa-purple-grid border-t border-purple-700/80 text-yellow-300">
+          <div className="max-w-6xl w-full mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+            <BrandLogo variant="footer" />
+            <span className="text-xs text-yellow-200">
+              &copy; {new Date().getFullYear()} Gadsa Systems. All rights reserved.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleOpenSadc()}
+              className="px-2.5 py-1 rounded-md border border-yellow-300/60 bg-purple-950/75 text-[11px] font-mono font-semibold tracking-wider text-yellow-300 hover:text-purple-950 hover:border-green-400 hover:bg-green-400 transition-colors cursor-pointer"
+              title="SADC Super Admin Access"
+            >
+              SADC
+            </button>
+          </div>
         </footer>
         {renderSadcModal()}
       </div>
     );
   }
 
-  const tenantAuditLogs = platformData.auditLogs.filter(
-    (log) => log.tenantId === selectedTenantId
-  );
-  const tenantNotifications = platformData.notifications.filter(
-    (n) => n.tenantId === selectedTenantId || n.tenantId === 'ALL'
-  );
+  const tenantAuditLogs =
+    workspaceData.auditLogs.length > 0
+      ? workspaceData.auditLogs
+      : platformData.auditLogs.filter((log) => log.tenantId === selectedTenantId);
+  const tenantNotifications =
+    workspaceData.notifications.length > 0
+      ? workspaceData.notifications
+      : platformData.notifications.filter(
+          (n) => n.tenantId === selectedTenantId || n.tenantId === 'ALL'
+        );
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col">
-      {/* Clean 3-Zone Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-[#0B1426] text-white border-b border-slate-800 print:hidden">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          {/* Zone 1: Wordmark */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <div className="w-8 h-8 rounded-lg bg-blue-600 flex items-center justify-center">
-              <ShieldCheck className="w-4 h-4 text-white" />
-            </div>
-            <div className="leading-tight">
-              <div className="text-sm font-bold tracking-tight whitespace-nowrap">
-                GADSA Cyber Timer
-              </div>
-              <div className="text-[10px] text-slate-400 whitespace-nowrap">
-                TalkSasa Host &middot; Gadsa Systems
-              </div>
-            </div>
-          </div>
+    <div className="min-h-screen gadsa-workspace-surface text-slate-900 flex flex-col">
+      {/* Purple Grid Top Navigation Bar with Yellow Typography & Attached Logo */}
+      <header className="sticky top-0 z-30 gadsa-purple-grid text-yellow-300 border-b border-purple-700/80 shadow-sm print:hidden">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4">
+          {/* Zone 1: Logo + Brand Wordmark */}
+          <BrandLogo variant="header" />
 
-          {/* Zone 2: Primary Portal Switcher (Single-Line, Whitespace-Nowrap) */}
-          <nav className="flex items-center gap-1 overflow-x-auto">
+          {/* Zone 2: Primary Portal Switcher (Strict Role-Separated Autonomy) */}
+          <nav className="flex items-center gap-1.5 overflow-x-auto">
             {isSuperAdmin && (
               <button
                 type="button"
                 onClick={() => setPortalMode('SUPER_ADMIN')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 cursor-pointer ${
                   portalMode === 'SUPER_ADMIN'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
+                    ? 'bg-green-500 text-purple-950 shadow-xs'
+                    : 'text-yellow-200 hover:text-yellow-300 hover:bg-purple-800/80'
                 }`}
               >
                 <Shield className="w-3.5 h-3.5" />
-                Super Admin
+                Super Admin (SaaS Governance)
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => setPortalMode('BUSINESS_OWNER')}
-              disabled={!selectedTenantId}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 disabled:opacity-40 cursor-pointer ${
-                portalMode === 'BUSINESS_OWNER'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-              }`}
-            >
-              <Building2 className="w-3.5 h-3.5" />
-              Business Owner
-            </button>
-            <button
-              type="button"
-              onClick={() => setPortalMode('ATTENDANT')}
-              disabled={!selectedTenantId}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 disabled:opacity-40 cursor-pointer ${
-                portalMode === 'ATTENDANT'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-              }`}
-            >
-              <Zap className="w-3.5 h-3.5" />
-              Attendant POS
-            </button>
-            <button
-              type="button"
-              onClick={() => setPortalMode('AGENT_CONSOLE')}
-              disabled={!selectedTenantId}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors flex items-center gap-1.5 disabled:opacity-40 cursor-pointer ${
-                portalMode === 'AGENT_CONSOLE'
-                  ? 'bg-blue-600 text-white'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800/80'
-              }`}
-            >
-              <Terminal className="w-3.5 h-3.5" />
-              Windows Agent
-            </button>
+            {isOwnerOrManager && (
+              <button
+                type="button"
+                onClick={() => setPortalMode('BUSINESS_OWNER')}
+                disabled={!selectedTenantId}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 disabled:opacity-40 cursor-pointer ${
+                  portalMode === 'BUSINESS_OWNER'
+                    ? 'bg-green-500 text-purple-950 shadow-xs'
+                    : 'text-yellow-200 hover:text-yellow-300 hover:bg-purple-800/80'
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                Business Owner
+              </button>
+            )}
+            {(isOwnerOrManager || isAttendant) && (
+              <button
+                type="button"
+                onClick={() => setPortalMode('ATTENDANT')}
+                disabled={!selectedTenantId}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 disabled:opacity-40 cursor-pointer ${
+                  portalMode === 'ATTENDANT'
+                    ? 'bg-green-500 text-purple-950 shadow-xs'
+                    : 'text-yellow-200 hover:text-yellow-300 hover:bg-purple-800/80'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5" />
+                Attendant POS
+              </button>
+            )}
+            {isOwnerOrManager && (
+              <button
+                type="button"
+                onClick={() => setPortalMode('AGENT_CONSOLE')}
+                disabled={!selectedTenantId}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 disabled:opacity-40 cursor-pointer ${
+                  portalMode === 'AGENT_CONSOLE'
+                    ? 'bg-green-500 text-purple-950 shadow-xs'
+                    : 'text-yellow-200 hover:text-yellow-300 hover:bg-purple-800/80'
+                }`}
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                Windows Agent
+              </button>
+            )}
           </nav>
 
           {/* Zone 3: Tenant Selector + Operator Sign Out */}
@@ -772,7 +769,7 @@ export default function App() {
                 aria-label="Select business tenant"
                 value={selectedTenantId}
                 onChange={(e) => setSelectedTenantId(e.target.value)}
-                className="hidden md:block bg-slate-900 border border-slate-700 text-white text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-blue-500 max-w-[190px]"
+                className="hidden md:block bg-purple-950 border border-yellow-300/50 text-yellow-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-green-400 max-w-[190px]"
               >
                 {platformData.tenants.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -783,10 +780,10 @@ export default function App() {
             )}
 
             <div className="hidden sm:block text-right leading-tight">
-              <div className="text-xs font-medium text-white truncate max-w-[160px]">
+              <div className="text-xs font-semibold text-yellow-300 truncate max-w-[160px]">
                 {userProfile.displayName || userProfile.email}
               </div>
-              <div className="text-[10px] text-slate-400 uppercase tracking-wider">
+              <div className="text-[10px] text-yellow-200/90 uppercase tracking-wider">
                 {userProfile.role.replace('_', ' ')}
               </div>
             </div>
@@ -795,7 +792,7 @@ export default function App() {
               type="button"
               onClick={() => void handleSignOut()}
               title="Sign out"
-              className="p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-2 rounded-lg text-yellow-200 hover:text-purple-950 hover:bg-green-400 transition-colors cursor-pointer"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -820,26 +817,26 @@ export default function App() {
       {/* Optional Empty State Reset Banner */}
       {isSuperAdmin && !loadingPlatform && platformData.tenants.length === 0 && (
         <div className="max-w-4xl mx-auto mt-10 px-6">
-          <div className="bg-white border border-slate-200 rounded-2xl p-8 text-center space-y-4 shadow-sm">
-            <div className="w-12 h-12 rounded-xl bg-blue-50 text-blue-600 mx-auto flex items-center justify-center">
+          <div className="bg-white border border-purple-200 rounded-2xl p-8 text-center space-y-4 shadow-sm">
+            <div className="w-12 h-12 rounded-xl bg-purple-50 text-purple-700 mx-auto flex items-center justify-center">
               <Database className="w-6 h-6" />
             </div>
-            <h2 className="text-lg font-bold text-slate-900">
-              Initialize GADSA Cyber Timer on TalkSasa Server
+            <h2 className="text-lg font-bold text-purple-950">
+              Initialize GADSA Cyber Timer Commercial Database
             </h2>
             <p className="text-sm text-slate-600 max-w-lg mx-auto">
               Populate starter subscription plans, multi-tenant cyber cafes, branches, workstations,
-              pricing packages, security policies, and accounting records on your TalkSasa host.
+              pricing packages, security policies, and accounting records on your server.
             </p>
             <div className="pt-2">
               <button
                 type="button"
                 onClick={handleInitializeWorkspace}
                 disabled={initializingSeed}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold hover:bg-blue-700 disabled:opacity-60 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-green-600 text-white text-sm font-semibold hover:bg-green-500 disabled:opacity-60 transition-colors cursor-pointer"
               >
                 <RefreshCw className={`w-4 h-4 ${initializingSeed ? 'animate-spin' : ''}`} />
-                {initializingSeed ? 'Seeding TalkSasa Data...' : 'Initialize Commercial Starter Data'}
+                {initializingSeed ? 'Initializing Data...' : 'Initialize Commercial Starter Data'}
               </button>
             </div>
           </div>
@@ -867,7 +864,7 @@ export default function App() {
           />
         )}
 
-        {portalMode === 'BUSINESS_OWNER' && selectedTenant && (
+        {portalMode === 'BUSINESS_OWNER' && isOwnerOrManager && selectedTenant && (
           <BusinessOwnerPortal
             tenant={selectedTenant}
             branches={workspaceData.branches}
@@ -880,6 +877,7 @@ export default function App() {
             expenses={workspaceData.expenses}
             policies={workspaceData.policies}
             staff={workspaceData.staff}
+            installCodes={workspaceData.installCodes}
             auditLogs={tenantAuditLogs}
             notifications={tenantNotifications}
             liveCommands={liveCommands}
@@ -889,9 +887,10 @@ export default function App() {
           />
         )}
 
-        {portalMode === 'ATTENDANT' && selectedTenant && (
+        {portalMode === 'ATTENDANT' && (isOwnerOrManager || isAttendant) && selectedTenant && (
           <AttendantPortal
             tenant={selectedTenant}
+            currentUser={userProfile}
             workstations={workspaceData.workstations}
             packages={workspaceData.packages}
             customers={workspaceData.customers}
@@ -902,11 +901,12 @@ export default function App() {
           />
         )}
 
-        {portalMode === 'AGENT_CONSOLE' && selectedTenant && (
+        {portalMode === 'AGENT_CONSOLE' && isOwnerOrManager && selectedTenant && (
           <AgentProtocolConsole
             tenant={selectedTenant}
             workstations={workspaceData.workstations}
             initialWorkstationId={agentTargetWsId}
+            onRefresh={handleRefreshAll}
           />
         )}
 
@@ -921,16 +921,16 @@ export default function App() {
         )}
       </div>
 
-      {/* Global Application Footer with Dedicated Right-Corner SADC Button */}
-      <footer className="bg-white border-t border-slate-200 px-4 sm:px-6 py-3 text-xs text-slate-500 flex items-center justify-between gap-4 print:hidden">
-        <span>
-          &copy; {new Date().getFullYear()} Gadsa Systems &middot; Hosted on TalkSasa Servers (
-          {authStatus?.talksasaHost || 'talksasa-primary.gadsasystems.co.ke'})
+      {/* Purple Grid Footer with Attached Logo, Yellow Text & Dedicated Right-Corner SADC Button */}
+      <footer className="gadsa-purple-grid border-t border-purple-700/80 px-4 sm:px-6 py-3.5 text-xs text-yellow-300 flex flex-wrap items-center justify-between gap-4 print:hidden">
+        <BrandLogo variant="footer" />
+        <span className="text-yellow-200">
+          &copy; {new Date().getFullYear()} Gadsa Systems &middot; GADSA CYBER TIMER
         </span>
         <button
           type="button"
           onClick={() => void handleOpenSadc()}
-          className="px-2.5 py-1 rounded-md border border-slate-300 bg-slate-50 text-[11px] font-mono font-semibold tracking-wider text-slate-700 hover:bg-[#0B1426] hover:text-white hover:border-[#0B1426] transition-colors cursor-pointer"
+          className="px-2.5 py-1 rounded-md border border-yellow-300/60 bg-purple-950/75 text-[11px] font-mono font-semibold tracking-wider text-yellow-300 hover:bg-green-400 hover:text-purple-950 hover:border-green-400 transition-colors cursor-pointer"
           title="SADC Super Admin Console"
         >
           SADC

@@ -32,7 +32,7 @@ DECLARE
         'transactions', 'workstation_commands', 'command_acknowledgements',
         'application_policies', 'website_policies', 'device_policies',
         'workstation_status', 'audit_logs', 'security_events', 'expenses',
-        'notifications', 'system_settings'
+        'notifications', 'system_settings', 'workstation_install_codes'
     ];
 BEGIN
     FOREACH tbl IN ARRAY tenant_tables LOOP

@@ -258,4 +258,32 @@ export const backendApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  enrollAgentWithCode(payload: {
+    installCode: string;
+    computerName: string;
+    computerNumber?: number;
+    machineFingerprint?: string;
+    osVersion?: string;
+    agentVersion?: string;
+  }) {
+    return publicFetch<{
+      enrolled: boolean;
+      tenantId: string;
+      branchId: string;
+      workstation: {
+        id: string;
+        tenantId: string;
+        branchId: string;
+        computerNumber: number;
+        name: string;
+        deviceUid: string;
+      };
+      quotaRemaining: number;
+      enrollmentConfig: Record<string, unknown>;
+    }>('/api/v1/agent/enroll', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
 };

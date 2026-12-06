@@ -2,6 +2,16 @@ export type UserRole = 'SUPER_ADMIN' | 'BUSINESS_OWNER' | 'BRANCH_MANAGER' | 'AT
 
 export type PortalMode = 'SUPER_ADMIN' | 'BUSINESS_OWNER' | 'ATTENDANT' | 'AGENT_CONSOLE';
 
+export interface AttendantPermissions {
+  canStartSession: boolean;
+  canExtendSession: boolean;
+  canPauseResume: boolean;
+  canEndSession: boolean;
+  canLockUnlock: boolean;
+  canManageCustomers: boolean;
+  canRestartPc: boolean;
+}
+
 export interface UserProfile {
   id: string;
   uid: string;
@@ -11,6 +21,7 @@ export interface UserProfile {
   tenantId?: string;
   branchId?: string;
   status: 'ACTIVE' | 'SUSPENDED' | 'PENDING';
+  permissions?: AttendantPermissions;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -88,9 +99,28 @@ export interface Workstation {
   paymentStatus?: 'NONE' | 'PAID' | 'PREPAID' | 'COMPLIMENTARY' | 'OVERDUE';
   hourlyRateOverride?: number;
   internetDisabled?: boolean;
+  active?: boolean;
+  registrationStatus?: 'ENROLLED' | 'PENDING_AGENT' | 'ACTIVE' | 'DEACTIVATED';
+  enrolledViaCodeId?: string;
   lastHeartbeatAt?: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface WorkstationInstallCode {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  branchName?: string;
+  code: string;
+  label: string;
+  maxUses: number;
+  usedCount: number;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED' | 'EXHAUSTED';
+  expiresAt: string;
+  createdByEmail: string;
+  createdAt: string;
+  revokedAt?: string;
 }
 
 export interface PricingPackage {

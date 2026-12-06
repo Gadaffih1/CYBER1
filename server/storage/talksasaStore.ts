@@ -9,6 +9,52 @@ import {
   verifyPasswordHash,
 } from '../security/talksasaAuth.ts';
 
+export interface StoredAttendantPermissions {
+  canStartSession: boolean;
+  canExtendSession: boolean;
+  canPauseResume: boolean;
+  canEndSession: boolean;
+  canLockUnlock: boolean;
+  canManageCustomers: boolean;
+  canRestartPc: boolean;
+}
+
+export const DEFAULT_ATTENDANT_PERMISSIONS: StoredAttendantPermissions = {
+  canStartSession: true,
+  canExtendSession: true,
+  canPauseResume: true,
+  canEndSession: true,
+  canLockUnlock: true,
+  canManageCustomers: true,
+  canRestartPc: false,
+};
+
+export const FULL_MANAGER_PERMISSIONS: StoredAttendantPermissions = {
+  canStartSession: true,
+  canExtendSession: true,
+  canPauseResume: true,
+  canEndSession: true,
+  canLockUnlock: true,
+  canManageCustomers: true,
+  canRestartPc: true,
+};
+
+export interface StoredInstallCode {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  branchName?: string;
+  code: string;
+  label: string;
+  maxUses: number;
+  usedCount: number;
+  status: 'ACTIVE' | 'REVOKED' | 'EXPIRED' | 'EXHAUSTED';
+  expiresAt: string;
+  createdByEmail: string;
+  createdAt: string;
+  revokedAt?: string;
+}
+
 export interface StoredUserRecord {
   id: string;
   uid: string;
@@ -18,6 +64,7 @@ export interface StoredUserRecord {
   tenantId: string;
   branchId?: string;
   status: 'ACTIVE' | 'SUSPENDED' | 'PENDING';
+  permissions?: StoredAttendantPermissions;
   passwordHash?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -61,6 +108,7 @@ export interface TalkSasaDataSchema {
   commands: Array<Record<string, unknown> & { id: string; commandId: string; tenantId: string }>;
   expenses: Array<Record<string, unknown> & { id: string; tenantId: string }>;
   policies: Array<Record<string, unknown> & { id: string; tenantId: string }>;
+  workstationInstallCodes: StoredInstallCode[];
 }
 
 function makeId(prefix: string): string {
@@ -100,7 +148,7 @@ function buildSeedState(): TalkSasaDataSchema {
     sadcClaimedAt: null,
     platformSettings: {
       id: 'global',
-      platformName: 'GADSA Cyber Timer — TalkSasa Cloud',
+      platformName: 'GADSA Cyber Timer Cloud',
       supportEmail: SADC_SUPER_ADMIN_EMAIL,
       defaultGracePeriodDays: 7,
       commandExpirySeconds: 90,
@@ -321,10 +369,11 @@ function buildSeedState(): TalkSasaDataSchema {
     ],
     notifications: [
       {
-        id: 'notif_talksasa_ready',
+        id: 'notif_server_ready',
         tenantId: 'ALL',
-        title: 'TalkSasa Server Infrastructure Active',
-        message: `All GADSA Cyber Timer data, settings, access controls, and authentication are managed on TalkSasa Host (${talksasaHost}).`,
+        title: 'Server Infrastructure Active',
+        message:
+          'All GADSA Cyber Timer data, settings, access controls, and authentication are active and managed on dedicated servers.',
         category: 'SYSTEM',
         severity: 'INFO',
         read: false,
@@ -343,16 +392,16 @@ function buildSeedState(): TalkSasaDataSchema {
     ],
     auditLogs: [
       {
-        id: 'aud_talksasa_boot',
+        id: 'aud_server_boot',
         tenantId: 'gadsa-platform',
         actorUid: 'superadmin_sadc',
         actorEmail: SADC_SUPER_ADMIN_EMAIL,
         actorRole: 'SUPER_ADMIN',
-        action: 'TALKSASA_HOST_INITIALIZED',
+        action: 'PLATFORM_HOST_INITIALIZED',
         resourceType: 'platformSettings',
         resourceId: 'global',
         severity: 'INFO',
-        details: `Seeded TalkSasa host datastore (${talksasaHost}) with SADC Super Admin (${SADC_SUPER_ADMIN_EMAIL}) and commercial tenants.`,
+        details: `Seeded platform datastore with SADC Super Admin (${SADC_SUPER_ADMIN_EMAIL}) and commercial tenants.`,
         timestamp: nowIso,
       },
     ],
@@ -748,6 +797,7 @@ function buildSeedState(): TalkSasaDataSchema {
         updatedBy: SADC_SUPER_ADMIN_EMAIL,
       },
     ],
+    workstationInstallCodes: [],
   };
 }
 
@@ -766,11 +816,14 @@ class TalkSasaPersistentStore {
         const raw = fs.readFileSync(this.filePath, 'utf8');
         const parsed = JSON.parse(raw) as TalkSasaDataSchema;
         if (parsed && Array.isArray(parsed.tenants) && Array.isArray(parsed.users)) {
+          if (!Array.isArray(parsed.workstationInstallCodes)) {
+            parsed.workstationInstallCodes = [];
+          }
           return parsed;
         }
       }
     } catch (err) {
-      console.error('TalkSasa datastore read error; initializing fresh seed:', err);
+      console.error('Datastore read error; initializing fresh seed:', err);
     }
     const seeded = buildSeedState();
     this.state = seeded;
@@ -850,7 +903,7 @@ class TalkSasaPersistentStore {
       resourceType: 'users',
       resourceId: sadcUser.uid,
       severity: 'WARNING',
-      details: `First-run scrypt password claimed for ${SADC_SUPER_ADMIN_EMAIL} on TalkSasa host (${this.state.hosting.host}).`,
+      details: `First-run scrypt password claimed for ${SADC_SUPER_ADMIN_EMAIL}.`,
     });
     this.persist();
     return sadcUser;
@@ -942,7 +995,343 @@ class TalkSasaPersistentStore {
       notifications: this.state.notifications.filter(
         (n) => n.tenantId === tenantId || n.tenantId === 'ALL'
       ),
+      installCodes: this.listInstallCodes(tenantId),
     };
+  }
+
+  /**
+   * Validates that a tenant is approved by Super Admin and holds an active subscription.
+   */
+  public assertTenantApprovedAndSubscribed(tenantId: string) {
+    const tenant = this.state.tenants.find((t) => t.id === tenantId);
+    if (!tenant) {
+      throw new Error('Tenant business account not found.');
+    }
+    if (tenant.status !== 'ACTIVE') {
+      throw new Error(
+        `Tenant account is currently ${String(tenant.status)}. Super Admin approval is required before registering or operating workstations.`
+      );
+    }
+    const subStatus = String(tenant.subscriptionStatus || '');
+    if (!['ACTIVE', 'TRIAL', 'GRACE_PERIOD'].includes(subStatus)) {
+      throw new Error(
+        `Subscription is ${subStatus || 'INACTIVE'}. Renew your subscription to register or activate workstations.`
+      );
+    }
+    return tenant;
+  }
+
+  public getTenantWorkstationQuota(tenantId: string) {
+    const tenant = this.state.tenants.find((t) => t.id === tenantId);
+    const limit = Number(tenant?.workstationLimit || 0);
+    const activeCount = this.state.workstations.filter(
+      (w) => w.tenantId === tenantId && w.active !== false && w.registrationStatus !== 'DEACTIVATED'
+    ).length;
+    return {
+      limit,
+      activeCount,
+      remaining: Math.max(0, limit - activeCount),
+    };
+  }
+
+  public listInstallCodes(tenantId: string): StoredInstallCode[] {
+    const now = Date.now();
+    let mutated = false;
+    const codes = this.state.workstationInstallCodes
+      .filter((c) => c.tenantId === tenantId)
+      .map((c) => {
+        if (c.status === 'ACTIVE' && Date.parse(c.expiresAt) <= now) {
+          c.status = 'EXPIRED';
+          mutated = true;
+        } else if (c.status === 'ACTIVE' && c.usedCount >= c.maxUses) {
+          c.status = 'EXHAUSTED';
+          mutated = true;
+        }
+        return c;
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+
+    if (mutated) {
+      this.persist();
+    }
+    return codes;
+  }
+
+  public generateInstallCode(
+    tenantId: string,
+    input: {
+      branchId: string;
+      label: string;
+      expiresInHours: number;
+      maxUses: number;
+    },
+    actor: { uid: string; email: string; role: string }
+  ): StoredInstallCode {
+    this.assertTenantApprovedAndSubscribed(tenantId);
+
+    const branch = this.state.branches.find(
+      (b) => b.id === input.branchId && b.tenantId === tenantId
+    );
+    if (!branch) {
+      throw new Error('Selected branch does not belong to this business tenant.');
+    }
+
+    const quota = this.getTenantWorkstationQuota(tenantId);
+    if (quota.remaining <= 0) {
+      throw new Error(
+        `Subscription workstation allowance reached (${quota.activeCount}/${quota.limit} PCs). Deactivate an unused PC or upgrade your plan.`
+      );
+    }
+
+    const boundedUses = Math.max(1, Math.min(input.maxUses, quota.remaining));
+    const boundedHours = Math.max(1, Math.min(168, input.expiresInHours));
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + boundedHours * 3600 * 1000).toISOString();
+
+    const seg1 = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const seg2 = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const seg3 = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const code = `GCT-${seg1}-${seg2}-${seg3}`;
+
+    const record: StoredInstallCode = {
+      id: makeId('icode'),
+      tenantId,
+      branchId: input.branchId,
+      branchName: String(branch.name || input.branchId),
+      code,
+      label: input.label.trim() || `${String(branch.name || 'Branch')} Deployment`,
+      maxUses: boundedUses,
+      usedCount: 0,
+      status: 'ACTIVE',
+      expiresAt,
+      createdByEmail: actor.email,
+      createdAt: now.toISOString(),
+    };
+
+    this.state.workstationInstallCodes.unshift(record);
+    this.appendAuditInternal({
+      tenantId,
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'INSTALL_CODE_GENERATED',
+      resourceType: 'workstationInstallCodes',
+      resourceId: record.id,
+      severity: 'INFO',
+      details: `Generated time-limited installation code for branch "${record.branchName}" (max ${boundedUses} PC(s), expires ${expiresAt}).`,
+    });
+    this.persist();
+    return record;
+  }
+
+  public revokeInstallCode(
+    tenantId: string,
+    codeId: string,
+    actor: { uid: string; email: string; role: string }
+  ): void {
+    const code = this.state.workstationInstallCodes.find(
+      (c) => c.id === codeId && c.tenantId === tenantId
+    );
+    if (!code) {
+      throw new Error('Installation code not found for this tenant.');
+    }
+    const nowIso = new Date().toISOString();
+    code.status = 'REVOKED';
+    code.revokedAt = nowIso;
+    this.appendAuditInternal({
+      tenantId,
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'INSTALL_CODE_REVOKED',
+      resourceType: 'workstationInstallCodes',
+      resourceId: code.id,
+      severity: 'WARNING',
+      details: `Revoked installation code "${code.label}" (${code.usedCount}/${code.maxUses} used).`,
+    });
+    this.persist();
+  }
+
+  /**
+   * Autonomous Windows 10/11 Agent enrollment via tenant-generated time-limited installation code.
+   * Requires zero Super Admin intervention; strictly enforces tenant binding, code validity, and subscription allowance.
+   */
+  public redeemInstallCodeAndEnrollDevice(input: {
+    installCode: string;
+    computerName: string;
+    computerNumber?: number;
+    machineFingerprint?: string;
+    osVersion?: string;
+    agentVersion?: string;
+  }) {
+    const normalized = input.installCode.trim().toUpperCase();
+    const codeRec = this.state.workstationInstallCodes.find(
+      (c) => c.code.toUpperCase() === normalized
+    );
+    if (!codeRec) {
+      throw new Error('Invalid installation code.');
+    }
+    if (codeRec.status === 'REVOKED') {
+      throw new Error('This installation code has been revoked by the business owner.');
+    }
+    if (Date.parse(codeRec.expiresAt) <= Date.now()) {
+      codeRec.status = 'EXPIRED';
+      this.persist();
+      throw new Error('This installation code has expired. Generate a new code in the Owner Portal.');
+    }
+    if (codeRec.usedCount >= codeRec.maxUses || codeRec.status === 'EXHAUSTED') {
+      codeRec.status = 'EXHAUSTED';
+      this.persist();
+      throw new Error('This installation code has reached its maximum device usage limit.');
+    }
+
+    const tenant = this.assertTenantApprovedAndSubscribed(codeRec.tenantId);
+    const quota = this.getTenantWorkstationQuota(codeRec.tenantId);
+    if (quota.remaining <= 0) {
+      throw new Error(
+        `Tenant subscription device limit reached (${quota.activeCount}/${quota.limit} PCs).`
+      );
+    }
+
+    const existingPcs = this.state.workstations.filter((w) => w.tenantId === codeRec.tenantId);
+    const nextNumber =
+      input.computerNumber && input.computerNumber > 0
+        ? input.computerNumber
+        : existingPcs.reduce((m, w) => Math.max(m, Number(w.computerNumber || 0)), 0) + 1;
+
+    const cleanName = input.computerName.trim() || `PC-${String(nextNumber).padStart(2, '0')}`;
+    const fpSuffix = (input.machineFingerprint || crypto.randomBytes(4).toString('hex'))
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toUpperCase()
+      .slice(0, 10);
+    const deviceUid = `WIN-${codeRec.tenantId.slice(-4).toUpperCase()}-${String(nextNumber).padStart(2, '0')}-${fpSuffix}`;
+    const nowIso = new Date().toISOString();
+    const wsId = makeId('ws');
+
+    const workstation = {
+      id: wsId,
+      tenantId: codeRec.tenantId,
+      branchId: codeRec.branchId,
+      computerNumber: nextNumber,
+      name: cleanName,
+      deviceUid,
+      osVersion: input.osVersion?.trim() || 'Windows 11 Pro 23H2',
+      agentVersion: input.agentVersion?.trim() || '1.4.2-win',
+      online: true,
+      lockState: 'LOCKED',
+      remainingSeconds: 0,
+      paymentStatus: 'NONE',
+      internetDisabled: false,
+      active: true,
+      registrationStatus: 'ACTIVE',
+      enrolledViaCodeId: codeRec.id,
+      lastHeartbeatAt: nowIso,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    this.state.workstations.push(workstation);
+    codeRec.usedCount += 1;
+    if (codeRec.usedCount >= codeRec.maxUses) {
+      codeRec.status = 'EXHAUSTED';
+    }
+
+    this.appendAuditInternal({
+      tenantId: codeRec.tenantId,
+      actorUid: 'agent_installer',
+      actorEmail: codeRec.createdByEmail,
+      actorRole: 'BUSINESS_OWNER',
+      action: 'WORKSTATION_AUTONOMOUSLY_ENROLLED',
+      resourceType: 'workstations',
+      resourceId: wsId,
+      severity: 'INFO',
+      details: `Windows agent enrolled ${cleanName} (#${nextNumber}, ${deviceUid}) into branch ${codeRec.branchName || codeRec.branchId} using code ${codeRec.label}.`,
+    });
+    this.persist();
+
+    return {
+      tenant,
+      workstation,
+      installCodeId: codeRec.id,
+      quotaRemaining: Math.max(0, quota.remaining - 1),
+    };
+  }
+
+  public updateWorkstation(
+    tenantId: string,
+    workstationId: string,
+    updates: {
+      name?: string;
+      computerNumber?: number;
+      branchId?: string;
+      active?: boolean;
+      hourlyRateOverride?: number | null;
+    },
+    actor: { uid: string; email: string; role: string }
+  ) {
+    const ws = this.state.workstations.find(
+      (w) => w.id === workstationId && w.tenantId === tenantId
+    );
+    if (!ws) {
+      throw new Error('Workstation not found for this business tenant.');
+    }
+
+    // If reactivating a deactivated PC, verify subscription allowance
+    if (updates.active === true && (ws.active === false || ws.registrationStatus === 'DEACTIVATED')) {
+      this.assertTenantApprovedAndSubscribed(tenantId);
+      const quota = this.getTenantWorkstationQuota(tenantId);
+      if (quota.remaining <= 0) {
+        throw new Error(
+          `Cannot activate workstation: subscription limit reached (${quota.activeCount}/${quota.limit} active PCs).`
+        );
+      }
+    }
+
+    if (updates.branchId) {
+      const branch = this.state.branches.find(
+        (b) => b.id === updates.branchId && b.tenantId === tenantId
+      );
+      if (!branch) throw new Error('Target branch does not belong to this tenant.');
+      ws.branchId = updates.branchId;
+    }
+
+    if (typeof updates.name === 'string' && updates.name.trim()) {
+      ws.name = updates.name.trim();
+    }
+    if (typeof updates.computerNumber === 'number' && updates.computerNumber > 0) {
+      ws.computerNumber = updates.computerNumber;
+    }
+    if (typeof updates.hourlyRateOverride === 'number') {
+      ws.hourlyRateOverride = updates.hourlyRateOverride;
+    }
+    if (typeof updates.active === 'boolean') {
+      ws.active = updates.active;
+      ws.registrationStatus = updates.active ? 'ACTIVE' : 'DEACTIVATED';
+      ws.lockState = updates.active ? 'LOCKED' : 'SUSPENDED';
+      if (!updates.active) {
+        ws.remainingSeconds = 0;
+      }
+    }
+
+    ws.updatedAt = new Date().toISOString();
+    this.appendAuditInternal({
+      tenantId,
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action:
+        typeof updates.active === 'boolean'
+          ? updates.active
+            ? 'WORKSTATION_ACTIVATED'
+            : 'WORKSTATION_DEACTIVATED'
+          : 'WORKSTATION_UPDATED',
+      resourceType: 'workstations',
+      resourceId: workstationId,
+      severity: updates.active === false ? 'WARNING' : 'INFO',
+      details: `Updated workstation ${String(ws.name)} (#${String(ws.computerNumber)}, active=${String(ws.active !== false)}).`,
+    });
+    this.persist();
+    return ws;
   }
 
   public getTenantById(tenantId: string) {
@@ -1027,11 +1416,23 @@ class TalkSasaPersistentStore {
       '-' +
       id.slice(-4);
 
+    const ownerEmail = String(input.ownerEmail || '').trim().toLowerCase();
+    const ownerName = String(input.ownerName || 'Business Owner').trim();
+    const rawOwnerPassword =
+      typeof input.ownerPassword === 'string' && input.ownerPassword.trim().length >= 8
+        ? input.ownerPassword.trim()
+        : null;
+
+    // Provision dedicated Business Owner user account so the owner can log in autonomously
+    const ownerUserId = makeId('usr_owner');
+    const cleanInput = { ...input };
+    delete cleanInput.ownerPassword;
+
     this.state.tenants.unshift({
-      ...input,
+      ...cleanInput,
       id,
       slug,
-      ownerUid: actor.uid,
+      ownerUid: ownerUserId,
       subscriptionStatus: input.status === 'ACTIVE' ? 'ACTIVE' : 'TRIAL',
       welcomeMessage: `Welcome to ${businessName}. Contact the attendant with your PC number to start a session.`,
       createdAt: now,
@@ -1045,11 +1446,28 @@ class TalkSasaPersistentStore {
       name: `${String(input.city || 'Main')} Flagship Branch`,
       code: 'MAIN-01',
       address: `${String(input.city || 'CBD')}, ${String(input.country || 'Kenya')}`,
-      managerName: String(input.ownerName || 'Manager'),
+      managerName: ownerName,
       workstationCapacity: Number(input.workstationLimit || 15),
       status: 'ACTIVE',
       createdAt: now,
     });
+
+    if (ownerEmail) {
+      this.state.users.push({
+        id: ownerUserId,
+        uid: ownerUserId,
+        email: ownerEmail,
+        displayName: ownerName,
+        role: 'BUSINESS_OWNER',
+        tenantId: id,
+        branchId,
+        status: input.status === 'ACTIVE' ? 'ACTIVE' : 'PENDING',
+        permissions: { ...FULL_MANAGER_PERMISSIONS },
+        passwordHash: rawOwnerPassword ? hashPassword(rawOwnerPassword) : null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
 
     this.appendAuditInternal({
       tenantId: id,
@@ -1060,7 +1478,7 @@ class TalkSasaPersistentStore {
       resourceType: 'tenants',
       resourceId: id,
       severity: 'INFO',
-      details: `Registered tenant "${businessName}" (${String(input.status || 'ACTIVE')}).`,
+      details: `Registered tenant "${businessName}" (${String(input.status || 'ACTIVE')}) with Business Owner account ${ownerEmail}.`,
     });
     this.persist();
     return id;
@@ -1076,6 +1494,15 @@ class TalkSasaPersistentStore {
     const target = this.state.tenants.find((t) => t.id === tenantId);
     if (!target) throw new Error('Tenant not found.');
     Object.assign(target, updates, { updatedAt: new Date().toISOString() });
+    // Sync Business Owner account status when Super Admin approves or suspends the tenant
+    if (updates.status === 'ACTIVE' || updates.status === 'SUSPENDED') {
+      for (const u of this.state.users) {
+        if (u.tenantId === tenantId && u.role === 'BUSINESS_OWNER') {
+          u.status = updates.status === 'ACTIVE' ? 'ACTIVE' : 'SUSPENDED';
+          u.updatedAt = new Date().toISOString();
+        }
+      }
+    }
     this.appendAuditInternal({
       tenantId,
       actorUid: actor.uid,
@@ -1201,7 +1628,7 @@ class TalkSasaPersistentStore {
       resourceType: 'platformSettings',
       resourceId: 'global',
       severity: 'WARNING',
-      details: `Updated global TalkSasa platform settings.`,
+      details: `Updated global platform settings.`,
     });
     this.persist();
   }
@@ -1219,6 +1646,14 @@ class TalkSasaPersistentStore {
     ws: Record<string, unknown>,
     actor: { uid: string; email: string; role: string }
   ): string {
+    this.assertTenantApprovedAndSubscribed(tenantId);
+    const quota = this.getTenantWorkstationQuota(tenantId);
+    if (quota.remaining <= 0) {
+      throw new Error(
+        `Subscription workstation allowance reached (${quota.activeCount}/${quota.limit} PCs). Deactivate a PC or upgrade your plan.`
+      );
+    }
+
     const id = makeId('ws');
     const now = new Date().toISOString();
     this.state.workstations.push({
@@ -1226,6 +1661,8 @@ class TalkSasaPersistentStore {
       id,
       tenantId,
       computerNumber: Number(ws.computerNumber || 1),
+      active: true,
+      registrationStatus: 'PENDING_AGENT',
       createdAt: now,
       updatedAt: now,
     });
@@ -1306,25 +1743,87 @@ class TalkSasaPersistentStore {
       role: 'BRANCH_MANAGER' | 'ATTENDANT';
       branchId: string;
       password?: string;
+      permissions?: Partial<StoredAttendantPermissions>;
     }
   ): string {
+    const cleanEmail = staff.email.trim().toLowerCase();
+    if (this.state.users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      throw new Error(`An operator account with email ${cleanEmail} already exists.`);
+    }
+
     const id = makeId('usr');
     const now = new Date().toISOString();
+    const basePerms =
+      staff.role === 'BRANCH_MANAGER' ? FULL_MANAGER_PERMISSIONS : DEFAULT_ATTENDANT_PERMISSIONS;
+
     this.state.users.push({
       id,
       uid: id,
-      email: staff.email.trim().toLowerCase(),
-      displayName: staff.displayName,
+      email: cleanEmail,
+      displayName: staff.displayName.trim(),
       role: staff.role,
       tenantId,
       branchId: staff.branchId,
       status: 'ACTIVE',
+      permissions: { ...basePerms, ...(staff.permissions ?? {}) },
       passwordHash: staff.password ? hashPassword(staff.password) : null,
       createdAt: now,
       updatedAt: now,
     });
     this.persist();
     return id;
+  }
+
+  public updateStaffMember(
+    tenantId: string,
+    staffId: string,
+    updates: {
+      role?: 'BRANCH_MANAGER' | 'ATTENDANT';
+      branchId?: string;
+      status?: 'ACTIVE' | 'SUSPENDED';
+      permissions?: Partial<StoredAttendantPermissions>;
+      password?: string;
+    },
+    actor: { uid: string; email: string; role: string }
+  ) {
+    const user = this.state.users.find(
+      (u) => (u.id === staffId || u.uid === staffId) && u.tenantId === tenantId
+    );
+    if (!user) {
+      throw new Error('Staff account not found for this business tenant.');
+    }
+    if (user.role === 'SUPER_ADMIN' || user.role === 'BUSINESS_OWNER') {
+      throw new Error('Cannot modify owner or platform administrator via staff permissions route.');
+    }
+
+    if (updates.role) user.role = updates.role;
+    if (updates.branchId) user.branchId = updates.branchId;
+    if (updates.status) user.status = updates.status;
+    if (updates.permissions) {
+      user.permissions = {
+        ...DEFAULT_ATTENDANT_PERMISSIONS,
+        ...(user.permissions ?? {}),
+        ...updates.permissions,
+      };
+    }
+    if (updates.password && updates.password.trim().length >= 8) {
+      user.passwordHash = hashPassword(updates.password.trim());
+    }
+    user.updatedAt = new Date().toISOString();
+
+    this.appendAuditInternal({
+      tenantId,
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      actorRole: actor.role,
+      action: 'STAFF_PERMISSIONS_UPDATED',
+      resourceType: 'users',
+      resourceId: user.id,
+      severity: 'INFO',
+      details: `Updated staff account ${user.email} (role=${user.role}, status=${user.status}).`,
+    });
+    this.persist();
+    return this.sanitizeUser(user);
   }
 
   public createExpense(tenantId: string, expense: Record<string, unknown>): string {

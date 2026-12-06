@@ -460,3 +460,21 @@ CREATE TABLE system_settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (tenant_id, setting_key)
 );
+
+-- 30. workstation_install_codes (Tenant-autonomous, time-limited, revocable enrollment codes)
+CREATE TABLE workstation_install_codes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    branch_id UUID NOT NULL REFERENCES branches(id) ON DELETE CASCADE,
+    code_hash VARCHAR(128) NOT NULL UNIQUE,
+    code_prefix VARCHAR(24) NOT NULL,
+    label VARCHAR(120) NOT NULL,
+    max_uses INTEGER NOT NULL CHECK (max_uses > 0),
+    used_count INTEGER NOT NULL DEFAULT 0 CHECK (used_count >= 0 AND used_count <= max_uses),
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'REVOKED', 'EXPIRED', 'EXHAUSTED')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_by UUID REFERENCES users(id),
+    revoked_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_install_codes_tenant_status ON workstation_install_codes(tenant_id, status, expires_at);

@@ -1,0 +1,384 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated platform user profile with strict RBAC role and tenant binding.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["SUPER_ADMIN", "BUSINESS_OWNER", "BRANCH_MANAGER", "ATTENDANT"] },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED", "PENDING"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "status"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Gadsa Systems SaaS subscription tier configuration.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 80 },
+        "code": { "type": "string", "maxLength": 40, "pattern": "^[A-Z0-9_\\-]+$" },
+        "billingCycle": { "type": "string", "enum": ["MONTHLY", "ANNUAL"] },
+        "price": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "workstationLimit": { "type": "integer" },
+        "branchLimit": { "type": "integer" },
+        "userLimit": { "type": "integer" },
+        "gracePeriodDays": { "type": "integer" },
+        "reportingTier": { "type": "string", "enum": ["BASIC", "ADVANCED", "ENTERPRISE"] },
+        "deviceControlEnabled": { "type": "boolean" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["name", "code", "billingCycle", "price", "currency", "workstationLimit", "branchLimit", "userLimit", "gracePeriodDays", "active"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Independent cyber cafe business registered on the GADSA Cyber Timer platform.",
+      "type": "object",
+      "properties": {
+        "businessName": { "type": "string", "maxLength": 140 },
+        "slug": { "type": "string", "maxLength": 80, "pattern": "^[a-z0-9\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 120 },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "country": { "type": "string", "maxLength": 64 },
+        "city": { "type": "string", "maxLength": 80 },
+        "currency": { "type": "string", "maxLength": 8 },
+        "status": { "type": "string", "enum": ["PENDING_APPROVAL", "ACTIVE", "SUSPENDED", "REJECTED"] },
+        "planId": { "type": "string", "maxLength": 128 },
+        "planName": { "type": "string", "maxLength": 80 },
+        "subscriptionStatus": { "type": "string", "enum": ["TRIAL", "ACTIVE", "GRACE_PERIOD", "EXPIRED", "CANCELLED"] },
+        "workstationLimit": { "type": "integer" },
+        "branchLimit": { "type": "integer" },
+        "userLimit": { "type": "integer" },
+        "monthlyFee": { "type": "number" },
+        "gracePeriodDays": { "type": "integer" },
+        "welcomeMessage": { "type": "string", "maxLength": 300 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessName", "slug", "ownerName", "ownerEmail", "status", "subscriptionStatus", "workstationLimit", "branchLimit"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Physical cyber cafe branch belonging to a tenant.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "code": { "type": "string", "maxLength": 32 },
+        "address": { "type": "string", "maxLength": 240 },
+        "managerName": { "type": "string", "maxLength": 120 },
+        "workstationCapacity": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE", "MAINTENANCE"] }
+      },
+      "required": ["tenantId", "name", "code", "status"]
+    },
+    "Workstation": {
+      "title": "Workstation",
+      "description": "Registered Windows 10/11 computer controlled by the GADSA Windows Agent.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "computerNumber": { "type": "integer" },
+        "name": { "type": "string", "maxLength": 80 },
+        "deviceUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "osVersion": { "type": "string", "maxLength": 80 },
+        "agentVersion": { "type": "string", "maxLength": 40 },
+        "online": { "type": "boolean" },
+        "lockState": { "type": "string", "enum": ["LOCKED", "UNLOCKED", "SUSPENDED", "MAINTENANCE", "OFFLINE_LOCKED"] },
+        "activeSessionId": { "type": "string", "maxLength": 128 },
+        "currentCustomerName": { "type": "string", "maxLength": 120 },
+        "remainingSeconds": { "type": "integer" },
+        "paymentStatus": { "type": "string", "enum": ["NONE", "PAID", "PREPAID", "COMPLIMENTARY", "OVERDUE"] },
+        "hourlyRateOverride": { "type": "number" },
+        "lastHeartbeatAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "branchId", "computerNumber", "name", "deviceUid", "online", "lockState"]
+    },
+    "PricingPackage": {
+      "title": "PricingPackage",
+      "description": "Tenant-configured billing package (fixed duration, per-minute, per-hour, promotional).",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "billingType": { "type": "string", "enum": ["FIXED_PACKAGE", "PER_MINUTE", "PER_HOUR", "PROMOTIONAL", "COMPLIMENTARY"] },
+        "durationMinutes": { "type": "integer" },
+        "price": { "type": "number" },
+        "graceMinutes": { "type": "integer" },
+        "timeBand": { "type": "string", "enum": ["ALL_DAY", "PEAK", "OFF_PEAK", "NIGHT_OWL"] },
+        "active": { "type": "boolean" }
+      },
+      "required": ["tenantId", "name", "billingType", "durationMinutes", "price", "active"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Tenant-isolated cyber cafe customer account with prepaid wallet balance.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "membershipCode": { "type": "string", "maxLength": 40 },
+        "prepaidBalance": { "type": "number" },
+        "outstandingBalance": { "type": "number" },
+        "totalSessions": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "BLOCKED"] }
+      },
+      "required": ["tenantId", "fullName", "prepaidBalance", "outstandingBalance", "status"]
+    },
+    "Session": {
+      "title": "Session",
+      "description": "Authorised customer workstation session with real-time countdown and billing link.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "workstationId": { "type": "string", "maxLength": 128 },
+        "workstationName": { "type": "string", "maxLength": 80 },
+        "deviceUid": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "attendantUid": { "type": "string", "maxLength": 128 },
+        "attendantName": { "type": "string", "maxLength": 120 },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "packageName": { "type": "string", "maxLength": 100 },
+        "billingType": { "type": "string", "maxLength": 40 },
+        "allocatedMinutes": { "type": "integer" },
+        "graceMinutes": { "type": "integer" },
+        "remainingSeconds": { "type": "integer" },
+        "amountCharged": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "MPESA", "PAYBILL", "TILL", "PREPAID", "COMPLIMENTARY", "OTHER"] },
+        "paymentReference": { "type": "string", "maxLength": 80 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["PENDING_UNLOCK", "ACTIVE", "PAUSED", "EXPIRED", "ENDED", "SUSPENDED"] },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "endedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "branchId", "workstationId", "allocatedMinutes", "amountCharged", "paymentMethod", "idempotencyKey", "status"]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Auditable payment ledger record for customer sessions or tenant SaaS subscriptions.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "scope": { "type": "string", "enum": ["SESSION", "SUBSCRIPTION", "PREPAID_TOPUP", "REFUND", "REVERSAL"] },
+        "sessionId": { "type": "string", "maxLength": 128 },
+        "workstationId": { "type": "string", "maxLength": 128 },
+        "attendantUid": { "type": "string", "maxLength": 128 },
+        "attendantName": { "type": "string", "maxLength": 120 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "method": { "type": "string", "enum": ["CASH", "MPESA", "PAYBILL", "TILL", "PREPAID", "COMPLIMENTARY", "BANK_TRANSFER", "OTHER"] },
+        "reference": { "type": "string", "maxLength": 100 },
+        "idempotencyKey": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["COMPLETED", "PENDING", "REVERSED", "REFUNDED"] },
+        "recordedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "scope", "amount", "currency", "method", "idempotencyKey", "status"]
+    },
+    "WorkstationCommand": {
+      "title": "WorkstationCommand",
+      "description": "Authenticated, tenant-bound, anti-replay remote control command dispatched to a Windows agent.",
+      "type": "object",
+      "properties": {
+        "commandId": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "workstationId": { "type": "string", "maxLength": 128 },
+        "deviceUid": { "type": "string", "maxLength": 128 },
+        "commandType": { "type": "string", "enum": ["LOCK", "UNLOCK", "START_SESSION", "ADD_TIME", "DEDUCT_TIME", "PAUSE_TIMER", "RESUME_TIMER", "SUSPEND", "REINSTATE", "END_SESSION", "CLOSE_APPLICATION", "DISABLE_INTERNET", "RESTORE_INTERNET", "RESTART", "SHUTDOWN", "MAINTENANCE_MODE"] },
+        "status": { "type": "string", "enum": ["Pending", "Delivered", "Acknowledged", "Executing", "Succeeded", "Failed", "Expired"] },
+        "requestedByUid": { "type": "string", "maxLength": 128 },
+        "requestedByName": { "type": "string", "maxLength": 120 },
+        "nonce": { "type": "string", "maxLength": 128 },
+        "signature": { "type": "string", "maxLength": 128 },
+        "payloadSummary": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "acknowledgedAt": { "type": "string", "format": "date-time" },
+        "errorDetails": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["commandId", "tenantId", "workstationId", "deviceUid", "commandType", "status", "requestedByUid", "nonce"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Tenant operating expense for profit and loss accounting.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["INTERNET", "ELECTRICITY", "RENT", "MAINTENANCE", "SALARIES", "SOFTWARE", "OTHER"] },
+        "description": { "type": "string", "maxLength": 240 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "recordedBy": { "type": "string", "maxLength": 120 },
+        "incurredDate": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["tenantId", "category", "description", "amount", "incurredDate"]
+    },
+    "PolicyRule": {
+      "title": "PolicyRule",
+      "description": "Tenant application or website restriction rule enforced by Windows agent.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "policyType": { "type": "string", "enum": ["APPLICATION", "WEBSITE", "DEVICE"] },
+        "target": { "type": "string", "maxLength": 160 },
+        "action": { "type": "string", "enum": ["BLOCK", "ALLOW", "CLOSE_ON_EXPIRE"] },
+        "notes": { "type": "string", "maxLength": 240 },
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["tenantId", "policyType", "target", "action", "enabled"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and operational audit record.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "action": { "type": "string", "maxLength": 100 },
+        "resourceType": { "type": "string", "maxLength": 64 },
+        "resourceId": { "type": "string", "maxLength": 128 },
+        "severity": { "type": "string", "enum": ["INFO", "WARNING", "CRITICAL"] },
+        "details": { "type": "string", "maxLength": 500 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "actorUid", "action", "resourceType", "severity", "details"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Technical support request with purpose-limited audited diagnostic access.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "tenantName": { "type": "string", "maxLength": 140 },
+        "subject": { "type": "string", "maxLength": 160 },
+        "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "URGENT"] },
+        "status": { "type": "string", "enum": ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"] },
+        "diagnosticScope": { "type": "string", "enum": ["NONE", "AGENT_TELEMETRY_ONLY", "COMMAND_QUEUE_ONLY"] },
+        "diagnosticJustification": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "tenantName", "subject", "priority", "status"]
+    },
+    "PlatformNotification": {
+      "title": "PlatformNotification",
+      "description": "Platform or tenant operational alert.",
+      "type": "object",
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 400 },
+        "category": { "type": "string", "enum": ["BILLING", "SECURITY", "AGENT", "APPROVAL", "SYSTEM"] },
+        "severity": { "type": "string", "enum": ["INFO", "WARNING", "CRITICAL"] },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantId", "title", "message", "category", "severity", "read"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global Gadsa Systems configuration settings.",
+      "type": "object",
+      "properties": {
+        "platformName": { "type": "string", "maxLength": 100 },
+        "supportEmail": { "type": "string", "maxLength": 200 },
+        "defaultGracePeriodDays": { "type": "integer" },
+        "commandExpirySeconds": { "type": "integer" },
+        "replayWindowSeconds": { "type": "integer" },
+        "minAgentVersion": { "type": "string", "maxLength": 40 },
+        "requireEmailVerification": { "type": "boolean" },
+        "enforceStrictPrivacyBoundary": { "type": "boolean" }
+      },
+      "required": ["platformName", "defaultGracePeriodDays", "commandExpirySeconds", "replayWindowSeconds", "minAgentVersion"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles containing role and tenant membership."
+    },
+    "/subscriptionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlan" },
+      "description": "Gadsa Systems SaaS subscription plans."
+    },
+    "/platformSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Global Gadsa Systems configuration."
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Registered cyber cafe businesses."
+    },
+    "/tenants/{tenantId}/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Branches scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/workstations/{workstationId}": {
+      "schema": { "$ref": "#/entities/Workstation" },
+      "description": "Registered Windows workstations scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/pricingPackages/{packageId}": {
+      "schema": { "$ref": "#/entities/PricingPackage" },
+      "description": "Pricing and duration packages scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Tenant-isolated customer records (Super Admin blocked from private customer PII by default)."
+    },
+    "/tenants/{tenantId}/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/Session" },
+      "description": "Authorised customer sessions scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Financial payment ledger scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/commands/{commandId}": {
+      "schema": { "$ref": "#/entities/WorkstationCommand" },
+      "description": "Signed remote workstation commands scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Business operating expenses scoped strictly to a tenant."
+    },
+    "/tenants/{tenantId}/policies/{policyId}": {
+      "schema": { "$ref": "#/entities/PolicyRule" },
+      "description": "Application and website restriction policies scoped strictly to a tenant."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable platform and tenant audit trail."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Technical support tickets with audited purpose-limited access."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/PlatformNotification" },
+      "description": "Operational notifications for Super Admin and tenants."
+    },
+    "/subscriptionPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Platform SaaS subscription payments collected by Gadsa Systems."
+    }
+  }
+}

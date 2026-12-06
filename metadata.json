@@ -1,0 +1,6 @@
+{
+  "name": "GADSA Cyber Timer",
+  "description": "Multi-tenant SaaS Cyber Cafe Management, Time Billing, and Windows Workstation Control Platform by Gadsa Systems.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

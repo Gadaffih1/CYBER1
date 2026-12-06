@@ -1,0 +1,121 @@
+import type { Request, Response, NextFunction } from 'express';
+import { initializeApp, getApps, getApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import { cryptoService } from './cryptoService.ts';
+
+const adminApp = getApps().length
+  ? getApp()
+  : initializeApp({
+      projectId: firebaseConfig.projectId,
+    });
+
+const adminAuth = getAuth(adminApp);
+
+export interface AuthenticatedOperator {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+  name?: string;
+}
+
+export interface OperatorRequest extends Request {
+  operator?: AuthenticatedOperator;
+}
+
+/**
+ * Verifies Firebase Auth ID tokens using verifyIdToken (requires no IAM role; works on all projects).
+ */
+export async function requireOperatorAuth(
+  req: OperatorRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authentication required: missing Bearer ID token.' });
+    return;
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  if (!token) {
+    res.status(401).json({ error: 'Authentication required: empty Bearer token.' });
+    return;
+  }
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    if (!decoded.email_verified) {
+      res.status(403).json({ error: 'Email verification is required for administrative actions.' });
+      return;
+    }
+
+    req.operator = {
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      emailVerified: Boolean(decoded.email_verified),
+      name: decoded.name,
+    };
+    next();
+  } catch (err) {
+    console.error('Operator ID token verification failed:', err);
+    res.status(401).json({ error: 'Invalid or expired authentication token.' });
+  }
+}
+
+export async function verifyWsOperatorToken(token: string): Promise<AuthenticatedOperator | null> {
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    if (!decoded.email_verified) return null;
+    return {
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      emailVerified: Boolean(decoded.email_verified),
+      name: decoded.name,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verifies HMAC-SHA256 authenticated Windows Workstation Agent REST calls.
+ */
+export function verifyDeviceRequest(req: Request, res: Response, next: NextFunction): void {
+  const deviceUid = String(req.headers['x-gadsa-device-uid'] ?? '');
+  const tenantId = String(req.headers['x-gadsa-tenant-id'] ?? '');
+  const timestamp = String(req.headers['x-gadsa-timestamp'] ?? '');
+  const nonce = String(req.headers['x-gadsa-nonce'] ?? '');
+  const signature = String(req.headers['x-gadsa-signature'] ?? '');
+
+  if (!deviceUid || !tenantId || !timestamp || !nonce || !signature) {
+    res.status(401).json({ error: 'Missing required device authentication headers.' });
+    return;
+  }
+
+  const nonceCheck = cryptoService.consumeNonce(`http:${tenantId}:${deviceUid}:${nonce}`, timestamp);
+  if (!nonceCheck.accepted) {
+    res.status(403).json({ error: nonceCheck.reason });
+    return;
+  }
+
+  const check = cryptoService.verifyCommandSignature({
+    commandId: 'HTTP_REQ',
+    tenantId,
+    workstationId: deviceUid,
+    deviceUid,
+    commandType: req.method,
+    payload: (req.body as Record<string, unknown>) ?? {},
+    issuedAt: timestamp,
+    expiresAt: new Date(Date.parse(timestamp) + 5 * 60 * 1000).toISOString(),
+    nonce,
+    signature,
+  });
+
+  if (!check.valid) {
+    res.status(403).json({ error: check.reason ?? 'Device signature verification failed.' });
+    return;
+  }
+
+  next();
+}

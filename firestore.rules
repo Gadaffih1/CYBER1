@@ -1,0 +1,580 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 4.1: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // HARDENED PRIMITIVE HELPERS
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'gadmoz@gmail.com';
+    }
+
+    function hasUserProfile() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedAdmin() ||
+        (isVerified() && hasUserProfile() && userProfile().role == 'SUPER_ADMIN' && userProfile().status == 'ACTIVE');
+    }
+
+    function isTenantOperator(tenantId) {
+      return isVerified() && (
+        isSuperAdmin() ||
+        (hasUserProfile() && userProfile().tenantId == tenantId && userProfile().status == 'ACTIVE')
+      );
+    }
+
+    function isTenantManagerOrOwner(tenantId) {
+      return isVerified() && (
+        isSuperAdmin() ||
+        (hasUserProfile() && userProfile().tenantId == tenantId && userProfile().status == 'ACTIVE' &&
+          userProfile().role in ['BUSINESS_OWNER', 'BRANCH_MANAGER'])
+      );
+    }
+
+    function isTenantOwnerOrDirectStaff(tenantId) {
+      return isVerified() && (
+        (hasUserProfile() && userProfile().tenantId == tenantId && userProfile().status == 'ACTIVE' &&
+          userProfile().role in ['BUSINESS_OWNER', 'BRANCH_MANAGER', 'ATTENDANT']) ||
+        (exists(/databases/$(database)/documents/tenants/$(tenantId)) &&
+          get(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid)
+      );
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptNumber(data, key) {
+      return !(key in data) || (data[key] is int || data[key] is float);
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (Pillar 2: Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'status']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'tenantId', 'branchId', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() > 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 120 &&
+        data.role in ['SUPER_ADMIN', 'BUSINESS_OWNER', 'BRANCH_MANAGER', 'ATTENDANT'] &&
+        data.status in ['ACTIVE', 'SUSPENDED', 'PENDING'] &&
+        isOptString(data, 'tenantId', 128) &&
+        isOptString(data, 'branchId', 128) &&
+        isOptString(data, 'createdAt', 64) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidSubscriptionPlan(data) {
+      return data.keys().hasAll(['name', 'code', 'billingCycle', 'price', 'currency', 'workstationLimit', 'branchLimit', 'userLimit', 'gracePeriodDays', 'active']) &&
+        data.keys().hasOnly(['name', 'code', 'billingCycle', 'price', 'currency', 'workstationLimit', 'branchLimit', 'userLimit', 'gracePeriodDays', 'reportingTier', 'deviceControlEnabled', 'active', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 80 &&
+        data.code is string && data.code.size() > 0 && data.code.size() <= 40 && data.code.matches('^[A-Z0-9_\\-]+$') &&
+        data.billingCycle in ['MONTHLY', 'ANNUAL'] &&
+        (data.price is int || data.price is float) && data.price >= 0 &&
+        data.currency is string && data.currency.size() > 0 && data.currency.size() <= 8 &&
+        data.workstationLimit is int && data.workstationLimit > 0 &&
+        data.branchLimit is int && data.branchLimit > 0 &&
+        data.userLimit is int && data.userLimit > 0 &&
+        data.gracePeriodDays is int && data.gracePeriodDays >= 0 &&
+        data.active is bool &&
+        (!( 'reportingTier' in data ) || data.reportingTier in ['BASIC', 'ADVANCED', 'ENTERPRISE']) &&
+        (!( 'deviceControlEnabled' in data ) || data.deviceControlEnabled is bool) &&
+        isOptString(data, 'createdAt', 64) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll(['businessName', 'slug', 'ownerName', 'ownerEmail', 'status', 'subscriptionStatus', 'workstationLimit', 'branchLimit']) &&
+        data.keys().hasOnly(['businessName', 'slug', 'ownerUid', 'ownerName', 'ownerEmail', 'phone', 'country', 'city', 'currency', 'status', 'planId', 'planName', 'subscriptionStatus', 'workstationLimit', 'branchLimit', 'userLimit', 'monthlyFee', 'gracePeriodDays', 'welcomeMessage', 'rejectionReason', 'createdAt', 'updatedAt']) &&
+        data.businessName is string && data.businessName.size() > 0 && data.businessName.size() <= 140 &&
+        data.slug is string && data.slug.size() > 0 && data.slug.size() <= 80 && data.slug.matches('^[a-z0-9\\-]+$') &&
+        data.ownerName is string && data.ownerName.size() > 0 && data.ownerName.size() <= 120 &&
+        data.ownerEmail is string && data.ownerEmail.size() > 3 && data.ownerEmail.size() <= 200 &&
+        data.status in ['PENDING_APPROVAL', 'ACTIVE', 'SUSPENDED', 'REJECTED'] &&
+        data.subscriptionStatus in ['TRIAL', 'ACTIVE', 'GRACE_PERIOD', 'EXPIRED', 'CANCELLED'] &&
+        data.workstationLimit is int && data.workstationLimit > 0 &&
+        data.branchLimit is int && data.branchLimit > 0 &&
+        isOptString(data, 'ownerUid', 128) &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'country', 64) &&
+        isOptString(data, 'city', 80) &&
+        isOptString(data, 'currency', 8) &&
+        isOptString(data, 'planId', 128) &&
+        isOptString(data, 'planName', 80) &&
+        isOptNumber(data, 'userLimit') &&
+        isOptNumber(data, 'monthlyFee') &&
+        isOptNumber(data, 'gracePeriodDays') &&
+        isOptString(data, 'welcomeMessage', 300) &&
+        isOptString(data, 'rejectionReason', 300) &&
+        isOptString(data, 'createdAt', 64) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidBranch(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'code', 'status']) &&
+        data.keys().hasOnly(['tenantId', 'name', 'code', 'address', 'managerName', 'workstationCapacity', 'status', 'createdAt', 'updatedAt']) &&
+        data.tenantId == tenantId &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 120 &&
+        data.code is string && data.code.size() > 0 && data.code.size() <= 32 &&
+        data.status in ['ACTIVE', 'INACTIVE', 'MAINTENANCE'] &&
+        isOptString(data, 'address', 240) &&
+        isOptString(data, 'managerName', 120) &&
+        isOptNumber(data, 'workstationCapacity') &&
+        isOptString(data, 'createdAt', 64) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidWorkstation(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'branchId', 'computerNumber', 'name', 'deviceUid', 'online', 'lockState']) &&
+        data.keys().hasOnly(['tenantId', 'branchId', 'computerNumber', 'name', 'deviceUid', 'osVersion', 'agentVersion', 'online', 'lockState', 'activeSessionId', 'currentCustomerName', 'remainingSeconds', 'paymentStatus', 'hourlyRateOverride', 'internetDisabled', 'lastHeartbeatAt', 'createdAt', 'updatedAt']) &&
+        data.tenantId == tenantId &&
+        isValidId(data.branchId) &&
+        data.computerNumber is int && data.computerNumber > 0 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 80 &&
+        isValidId(data.deviceUid) &&
+        data.online is bool &&
+        data.lockState in ['LOCKED', 'UNLOCKED', 'SUSPENDED', 'MAINTENANCE', 'OFFLINE_LOCKED'] &&
+        isOptString(data, 'osVersion', 80) &&
+        isOptString(data, 'agentVersion', 40) &&
+        isOptString(data, 'activeSessionId', 128) &&
+        isOptString(data, 'currentCustomerName', 120) &&
+        isOptNumber(data, 'remainingSeconds') &&
+        (!( 'paymentStatus' in data ) || data.paymentStatus in ['NONE', 'PAID', 'PREPAID', 'COMPLIMENTARY', 'OVERDUE']) &&
+        isOptNumber(data, 'hourlyRateOverride') &&
+        (!( 'internetDisabled' in data ) || data.internetDisabled is bool) &&
+        isOptString(data, 'lastHeartbeatAt', 64) &&
+        isOptString(data, 'createdAt', 64) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidPricingPackage(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'name', 'billingType', 'durationMinutes', 'price', 'active']) &&
+        data.keys().hasOnly(['tenantId', 'branchId', 'workstationId', 'name', 'billingType', 'durationMinutes', 'price', 'graceMinutes', 'timeBand', 'active', 'createdAt']) &&
+        data.tenantId == tenantId &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.billingType in ['FIXED_PACKAGE', 'PER_MINUTE', 'PER_HOUR', 'PROMOTIONAL', 'COMPLIMENTARY'] &&
+        data.durationMinutes is int && data.durationMinutes > 0 &&
+        (data.price is int || data.price is float) && data.price >= 0 &&
+        data.active is bool &&
+        isOptString(data, 'branchId', 128) &&
+        isOptString(data, 'workstationId', 128) &&
+        isOptNumber(data, 'graceMinutes') &&
+        (!( 'timeBand' in data ) || data.timeBand in ['ALL_DAY', 'PEAK', 'OFF_PEAK', 'NIGHT_OWL']) &&
+        isOptString(data, 'createdAt', 64);
+    }
+
+    function isValidCustomer(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'fullName', 'prepaidBalance', 'outstandingBalance', 'status']) &&
+        data.keys().hasOnly(['tenantId', 'fullName', 'phone', 'membershipCode', 'prepaidBalance', 'outstandingBalance', 'totalSessions', 'status', 'createdAt', 'updatedAt']) &&
+        data.tenantId == tenantId &&
+        data.fullName is string && data.fullName.size() > 0 && data.fullName.size() <= 120 &&
+        (data.prepaidBalance is int || data.prepaidBalance is float) && data.prepaidBalance >= 0 &&
+        (data.outstandingBalance is int || data.outstandingBalance is float) && data.outstandingBalance >= 0 &&
+        data.status in ['ACTIVE', 'BLOCKED'] &&
+        isOptString(data, 'phone', 40) &&
+        isOptString(data, 'membershipCode', 40) &&
+        isOptNumber(data, 'totalSessions') &&
+        isOptString(data, 'createdAt', 64) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidSession(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'branchId', 'workstationId', 'allocatedMinutes', 'amountCharged', 'paymentMethod', 'idempotencyKey', 'status']) &&
+        data.keys().hasOnly(['tenantId', 'branchId', 'workstationId', 'workstationName', 'deviceUid', 'customerId', 'customerName', 'attendantUid', 'attendantName', 'packageId', 'packageName', 'billingType', 'allocatedMinutes', 'graceMinutes', 'remainingSeconds', 'amountCharged', 'paymentMethod', 'paymentReference', 'idempotencyKey', 'status', 'startedAt', 'expiresAt', 'endedAt', 'updatedAt']) &&
+        data.tenantId == tenantId &&
+        isValidId(data.branchId) &&
+        isValidId(data.workstationId) &&
+        data.allocatedMinutes is int && data.allocatedMinutes > 0 &&
+        (data.amountCharged is int || data.amountCharged is float) && data.amountCharged >= 0 &&
+        data.paymentMethod in ['CASH', 'MPESA', 'PAYBILL', 'TILL', 'PREPAID', 'COMPLIMENTARY', 'OTHER'] &&
+        data.idempotencyKey is string && data.idempotencyKey.size() > 0 && data.idempotencyKey.size() <= 128 &&
+        data.status in ['PENDING_UNLOCK', 'ACTIVE', 'PAUSED', 'EXPIRED', 'ENDED', 'SUSPENDED'] &&
+        isOptString(data, 'workstationName', 80) &&
+        isOptString(data, 'deviceUid', 128) &&
+        isOptString(data, 'customerId', 128) &&
+        isOptString(data, 'customerName', 120) &&
+        isOptString(data, 'attendantUid', 128) &&
+        isOptString(data, 'attendantName', 120) &&
+        isOptString(data, 'packageId', 128) &&
+        isOptString(data, 'packageName', 100) &&
+        isOptString(data, 'billingType', 40) &&
+        isOptNumber(data, 'graceMinutes') &&
+        isOptNumber(data, 'remainingSeconds') &&
+        isOptString(data, 'paymentReference', 80) &&
+        isOptString(data, 'startedAt', 64) &&
+        isOptString(data, 'expiresAt', 64) &&
+        isOptString(data, 'endedAt', 64) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidPayment(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'scope', 'amount', 'currency', 'method', 'idempotencyKey', 'status']) &&
+        data.keys().hasOnly(['tenantId', 'branchId', 'scope', 'sessionId', 'workstationId', 'attendantUid', 'attendantName', 'customerName', 'tenantName', 'amount', 'currency', 'method', 'reference', 'idempotencyKey', 'status', 'recordedAt']) &&
+        (tenantId == null || data.tenantId == tenantId) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.scope in ['SESSION', 'SUBSCRIPTION', 'PREPAID_TOPUP', 'REFUND', 'REVERSAL'] &&
+        (data.amount is int || data.amount is float) && data.amount >= 0 &&
+        data.currency is string && data.currency.size() > 0 && data.currency.size() <= 8 &&
+        data.method in ['CASH', 'MPESA', 'PAYBILL', 'TILL', 'PREPAID', 'COMPLIMENTARY', 'BANK_TRANSFER', 'OTHER'] &&
+        data.idempotencyKey is string && data.idempotencyKey.size() > 0 && data.idempotencyKey.size() <= 128 &&
+        data.status in ['COMPLETED', 'PENDING', 'REVERSED', 'REFUNDED'] &&
+        isOptString(data, 'branchId', 128) &&
+        isOptString(data, 'sessionId', 128) &&
+        isOptString(data, 'workstationId', 128) &&
+        isOptString(data, 'attendantUid', 128) &&
+        isOptString(data, 'attendantName', 120) &&
+        isOptString(data, 'customerName', 120) &&
+        isOptString(data, 'tenantName', 140) &&
+        isOptString(data, 'reference', 100) &&
+        isOptString(data, 'recordedAt', 64);
+    }
+
+    function isValidCommand(data, tenantId) {
+      return data.keys().hasAll(['commandId', 'tenantId', 'workstationId', 'deviceUid', 'commandType', 'status', 'requestedByUid', 'nonce']) &&
+        data.keys().hasOnly(['commandId', 'tenantId', 'workstationId', 'workstationName', 'deviceUid', 'commandType', 'status', 'requestedByUid', 'requestedByName', 'nonce', 'signature', 'payloadSummary', 'createdAt', 'expiresAt', 'acknowledgedAt', 'errorDetails']) &&
+        data.tenantId == tenantId &&
+        isValidId(data.commandId) &&
+        isValidId(data.workstationId) &&
+        isValidId(data.deviceUid) &&
+        data.commandType in ['LOCK', 'UNLOCK', 'START_SESSION', 'ADD_TIME', 'DEDUCT_TIME', 'PAUSE_TIMER', 'RESUME_TIMER', 'SUSPEND', 'REINSTATE', 'END_SESSION', 'CLOSE_APPLICATION', 'DISABLE_INTERNET', 'RESTORE_INTERNET', 'RESTART', 'SHUTDOWN', 'MAINTENANCE_MODE'] &&
+        data.status in ['Pending', 'Delivered', 'Acknowledged', 'Executing', 'Succeeded', 'Failed', 'Expired'] &&
+        isValidId(data.requestedByUid) &&
+        data.nonce is string && data.nonce.size() > 0 && data.nonce.size() <= 128 &&
+        isOptString(data, 'workstationName', 80) &&
+        isOptString(data, 'requestedByName', 120) &&
+        isOptString(data, 'signature', 128) &&
+        isOptString(data, 'payloadSummary', 240) &&
+        isOptString(data, 'createdAt', 64) &&
+        isOptString(data, 'expiresAt', 64) &&
+        isOptString(data, 'acknowledgedAt', 64) &&
+        isOptString(data, 'errorDetails', 300);
+    }
+
+    function isValidExpense(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'category', 'description', 'amount', 'incurredDate']) &&
+        data.keys().hasOnly(['tenantId', 'branchId', 'category', 'description', 'amount', 'paymentMethod', 'recordedBy', 'incurredDate', 'createdAt']) &&
+        data.tenantId == tenantId &&
+        data.category in ['INTERNET', 'ELECTRICITY', 'RENT', 'MAINTENANCE', 'SALARIES', 'SOFTWARE', 'OTHER'] &&
+        data.description is string && data.description.size() > 0 && data.description.size() <= 240 &&
+        (data.amount is int || data.amount is float) && data.amount >= 0 &&
+        data.incurredDate is string && data.incurredDate.size() > 0 && data.incurredDate.size() <= 32 &&
+        isOptString(data, 'branchId', 128) &&
+        isOptString(data, 'paymentMethod', 40) &&
+        isOptString(data, 'recordedBy', 120) &&
+        isOptString(data, 'createdAt', 64);
+    }
+
+    function isValidPolicy(data, tenantId) {
+      return data.keys().hasAll(['tenantId', 'policyType', 'target', 'action', 'enabled']) &&
+        data.keys().hasOnly(['tenantId', 'scope', 'scopeTargetId', 'scopeTargetName', 'policyType', 'target', 'action', 'notes', 'enabled', 'deploymentStatus', 'version', 'previousAction', 'acknowledgedCount', 'updatedAt', 'updatedBy']) &&
+        data.tenantId == tenantId &&
+        data.policyType in ['APPLICATION', 'APP_WHITELIST', 'APP_BLACKLIST', 'WEBSITE', 'BROWSER', 'USB_STORAGE', 'SOFTWARE_INSTALL', 'WINDOWS_SETTINGS', 'DOWNLOADS', 'INTERNET', 'PRINTING', 'CUSTOMER_ACCOUNT', 'DEVICE'] &&
+        data.target is string && data.target.size() > 0 && data.target.size() <= 160 &&
+        data.action in ['BLOCK', 'ALLOW', 'CLOSE_ON_EXPIRE', 'ENFORCE', 'RESTRICT'] &&
+        data.enabled is bool &&
+        (!( 'scope' in data ) || data.scope in ['GLOBAL', 'BRANCH', 'WORKSTATION']) &&
+        isOptString(data, 'scopeTargetId', 128) &&
+        isOptString(data, 'scopeTargetName', 120) &&
+        isOptString(data, 'notes', 240) &&
+        (!( 'deploymentStatus' in data ) || data.deploymentStatus in ['PENDING', 'DEPLOYED', 'ACKNOWLEDGED', 'ROLLED_BACK']) &&
+        isOptNumber(data, 'version') &&
+        isOptString(data, 'previousAction', 40) &&
+        isOptNumber(data, 'acknowledgedCount') &&
+        isOptString(data, 'updatedAt', 64) &&
+        isOptString(data, 'updatedBy', 120);
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['tenantId', 'actorUid', 'action', 'resourceType', 'severity', 'details']) &&
+        data.keys().hasOnly(['tenantId', 'actorUid', 'actorEmail', 'actorRole', 'action', 'resourceType', 'resourceId', 'severity', 'details', 'timestamp']) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.actorUid == request.auth.uid &&
+        data.action is string && data.action.size() > 0 && data.action.size() <= 100 &&
+        data.resourceType is string && data.resourceType.size() > 0 && data.resourceType.size() <= 64 &&
+        data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+        data.details is string && data.details.size() > 0 && data.details.size() <= 500 &&
+        isOptString(data, 'actorEmail', 200) &&
+        isOptString(data, 'actorRole', 40) &&
+        isOptString(data, 'resourceId', 128) &&
+        isOptString(data, 'timestamp', 64);
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll(['tenantId', 'tenantName', 'subject', 'priority', 'status']) &&
+        data.keys().hasOnly(['tenantId', 'tenantName', 'subject', 'priority', 'status', 'diagnosticScope', 'diagnosticJustification', 'grantedBy', 'createdAt', 'updatedAt']) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.tenantName is string && data.tenantName.size() > 0 && data.tenantName.size() <= 140 &&
+        data.subject is string && data.subject.size() > 0 && data.subject.size() <= 160 &&
+        data.priority in ['LOW', 'MEDIUM', 'HIGH', 'URGENT'] &&
+        data.status in ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'] &&
+        (!( 'diagnosticScope' in data ) || data.diagnosticScope in ['NONE', 'AGENT_TELEMETRY_ONLY', 'COMMAND_QUEUE_ONLY']) &&
+        isOptString(data, 'diagnosticJustification', 300) &&
+        isOptString(data, 'grantedBy', 120) &&
+        isOptString(data, 'createdAt', 64) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['tenantId', 'title', 'message', 'category', 'severity', 'read']) &&
+        data.keys().hasOnly(['tenantId', 'title', 'message', 'category', 'severity', 'read', 'createdAt']) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 140 &&
+        data.message is string && data.message.size() > 0 && data.message.size() <= 400 &&
+        data.category in ['BILLING', 'SECURITY', 'AGENT', 'APPROVAL', 'SYSTEM'] &&
+        data.severity in ['INFO', 'WARNING', 'CRITICAL'] &&
+        data.read is bool &&
+        isOptString(data, 'createdAt', 64);
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['platformName', 'defaultGracePeriodDays', 'commandExpirySeconds', 'replayWindowSeconds', 'minAgentVersion']) &&
+        data.keys().hasOnly(['platformName', 'supportEmail', 'defaultGracePeriodDays', 'commandExpirySeconds', 'replayWindowSeconds', 'minAgentVersion', 'requireEmailVerification', 'enforceStrictPrivacyBoundary', 'updatedAt']) &&
+        data.platformName is string && data.platformName.size() > 0 && data.platformName.size() <= 100 &&
+        data.defaultGracePeriodDays is int && data.defaultGracePeriodDays >= 0 &&
+        data.commandExpirySeconds is int && data.commandExpirySeconds >= 10 &&
+        data.replayWindowSeconds is int && data.replayWindowSeconds >= 30 &&
+        data.minAgentVersion is string && data.minAgentVersion.size() > 0 && data.minAgentVersion.size() <= 40 &&
+        isOptString(data, 'supportEmail', 200) &&
+        (!( 'requireEmailVerification' in data ) || data.requireEmailVerification is bool) &&
+        (!( 'enforceStrictPrivacyBoundary' in data ) || data.enforceStrictPrivacyBoundary is bool) &&
+        isOptString(data, 'updatedAt', 64);
+    }
+
+    // =========================================================================
+    // PLATFORM COLLECTIONS
+    // =========================================================================
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
+      allow list: if isSuperAdmin() ||
+        (isVerified() && hasUserProfile() && userProfile().role in ['BUSINESS_OWNER', 'BRANCH_MANAGER'] && resource.data.tenantId == userProfile().tenantId);
+      allow create: if isVerified() && isValidId(userId) && isValidUserProfile(incoming()) && (
+        isSuperAdmin() ||
+        (request.auth.uid == userId && incoming().uid == request.auth.uid && incoming().role == 'ATTENDANT' && incoming().status == 'PENDING') ||
+        (isTenantManagerOrOwner(incoming().tenantId) && incoming().role in ['BRANCH_MANAGER', 'ATTENDANT'])
+      );
+      allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid && (
+        isSuperAdmin() ||
+        (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+        (isTenantManagerOrOwner(existing().tenantId) && incoming().tenantId == existing().tenantId &&
+          incoming().role in ['BRANCH_MANAGER', 'ATTENDANT'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'branchId', 'status', 'updatedAt']))
+      );
+      allow delete: if isSuperAdmin() && isValidId(userId);
+    }
+
+    match /subscriptionPlans/{planId} {
+      allow get: if isVerified() && isValidId(planId);
+      allow list: if isVerified() && (isSuperAdmin() || resource.data.active == true);
+      allow create: if isSuperAdmin() && isValidId(planId) && isValidSubscriptionPlan(incoming());
+      allow update: if isSuperAdmin() && isValidId(planId) && isValidSubscriptionPlan(incoming()) &&
+        incoming().code == existing().code &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'billingCycle', 'price', 'currency', 'workstationLimit', 'branchLimit', 'userLimit', 'gracePeriodDays', 'reportingTier', 'deviceControlEnabled', 'active', 'updatedAt']);
+      allow delete: if isSuperAdmin() && isValidId(planId);
+    }
+
+    match /platformSettings/{settingId} {
+      allow get: if isVerified() && isValidId(settingId) && isSuperAdmin();
+      allow list: if false;
+      allow create: if isSuperAdmin() && isValidId(settingId) && isValidPlatformSettings(incoming());
+      allow update: if isSuperAdmin() && isValidId(settingId) && isValidPlatformSettings(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['platformName', 'supportEmail', 'defaultGracePeriodDays', 'commandExpirySeconds', 'replayWindowSeconds', 'minAgentVersion', 'requireEmailVerification', 'enforceStrictPrivacyBoundary', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /subscriptionPayments/{paymentId} {
+      allow get: if isVerified() && isValidId(paymentId) && (isSuperAdmin() || isTenantManagerOrOwner(existing().tenantId));
+      allow list: if isSuperAdmin() || (isVerified() && hasUserProfile() && resource.data.tenantId == userProfile().tenantId);
+      allow create: if isSuperAdmin() && isValidId(paymentId) && isValidPayment(incoming(), null) && incoming().scope == 'SUBSCRIPTION';
+      allow update: if isSuperAdmin() && isValidId(paymentId) && isValidPayment(incoming(), null) &&
+        incoming().amount == existing().amount && incoming().idempotencyKey == existing().idempotencyKey &&
+        existing().status != 'REFUNDED' && existing().status != 'REVERSED' &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reference']);
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get: if isVerified() && isValidId(logId) && (isSuperAdmin() || isTenantManagerOrOwner(existing().tenantId));
+      allow list: if isSuperAdmin() || (isVerified() && hasUserProfile() && resource.data.tenantId == userProfile().tenantId);
+      allow create: if isVerified() && isValidId(logId) && isValidAuditLog(incoming());
+      allow update, delete: if false;
+    }
+
+    match /supportTickets/{ticketId} {
+      allow get: if isVerified() && isValidId(ticketId) && (isSuperAdmin() || isTenantOperator(existing().tenantId));
+      allow list: if isSuperAdmin() || (isVerified() && hasUserProfile() && resource.data.tenantId == userProfile().tenantId);
+      allow create: if isVerified() && isValidId(ticketId) && isValidSupportTicket(incoming()) &&
+        (isSuperAdmin() || isTenantOperator(incoming().tenantId));
+      allow update: if isVerified() && isValidId(ticketId) && isValidSupportTicket(incoming()) &&
+        incoming().tenantId == existing().tenantId && (
+        (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'diagnosticScope', 'diagnosticJustification', 'grantedBy', 'updatedAt'])) ||
+        (isTenantManagerOrOwner(existing().tenantId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'diagnosticScope', 'diagnosticJustification', 'grantedBy', 'updatedAt']))
+      );
+      allow delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isVerified() && isValidId(notificationId) && (isSuperAdmin() || isTenantOperator(existing().tenantId));
+      allow list: if isSuperAdmin() || (isVerified() && hasUserProfile() && resource.data.tenantId == userProfile().tenantId);
+      allow create: if isVerified() && isValidId(notificationId) && isValidNotification(incoming()) &&
+        (isSuperAdmin() || isTenantOperator(incoming().tenantId));
+      allow update: if isVerified() && isValidId(notificationId) && isValidNotification(incoming()) &&
+        incoming().tenantId == existing().tenantId &&
+        (isSuperAdmin() || isTenantOperator(existing().tenantId)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isSuperAdmin() && isValidId(notificationId);
+    }
+
+    // =========================================================================
+    // MULTI-TENANT COLLECTIONS (/tenants/{tenantId}/...)
+    // =========================================================================
+
+    match /tenants/{tenantId} {
+      allow get: if isVerified() && isValidId(tenantId) && (isSuperAdmin() || isTenantOperator(tenantId));
+      allow list: if isSuperAdmin() || (isVerified() && hasUserProfile() && resource.data.ownerUid == request.auth.uid);
+      allow create: if isSuperAdmin() && isValidId(tenantId) && isValidTenant(incoming());
+      allow update: if isVerified() && isValidId(tenantId) && isValidTenant(incoming()) &&
+        incoming().slug == existing().slug && (
+        (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'ownerName', 'ownerEmail', 'phone', 'country', 'city', 'currency', 'status', 'planId', 'planName', 'subscriptionStatus', 'workstationLimit', 'branchLimit', 'userLimit', 'monthlyFee', 'gracePeriodDays', 'welcomeMessage', 'rejectionReason', 'updatedAt'])) ||
+        (isTenantManagerOrOwner(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'phone', 'city', 'welcomeMessage', 'updatedAt']))
+      );
+      allow delete: if false;
+
+      match /branches/{branchId} {
+        allow get: if isValidId(tenantId) && isValidId(branchId) && isTenantOperator(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOperator(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(branchId) && isValidBranch(incoming(), tenantId) && isTenantManagerOrOwner(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(branchId) && isValidBranch(incoming(), tenantId) &&
+          isTenantManagerOrOwner(tenantId) && incoming().tenantId == existing().tenantId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'address', 'managerName', 'workstationCapacity', 'status', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(branchId) && isTenantManagerOrOwner(tenantId);
+      }
+
+      match /workstations/{workstationId} {
+        allow get: if isValidId(tenantId) && isValidId(workstationId) && isTenantOperator(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOperator(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(workstationId) && isValidWorkstation(incoming(), tenantId) && isTenantManagerOrOwner(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(workstationId) && isValidWorkstation(incoming(), tenantId) &&
+          incoming().tenantId == existing().tenantId && incoming().deviceUid == existing().deviceUid && (
+          (isTenantManagerOrOwner(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'branchId', 'computerNumber', 'osVersion', 'agentVersion', 'online', 'lockState', 'activeSessionId', 'currentCustomerName', 'remainingSeconds', 'paymentStatus', 'hourlyRateOverride', 'internetDisabled', 'lastHeartbeatAt', 'updatedAt'])) ||
+          (isTenantOperator(tenantId) && incoming().diff(existing()).affectedKeys().hasOnly(['online', 'lockState', 'activeSessionId', 'currentCustomerName', 'remainingSeconds', 'paymentStatus', 'lastHeartbeatAt', 'updatedAt']))
+        );
+        allow delete: if isValidId(tenantId) && isValidId(workstationId) && isTenantManagerOrOwner(tenantId);
+      }
+
+      match /pricingPackages/{packageId} {
+        allow get: if isValidId(tenantId) && isValidId(packageId) && isTenantOperator(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOperator(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(packageId) && isValidPricingPackage(incoming(), tenantId) && isTenantManagerOrOwner(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(packageId) && isValidPricingPackage(incoming(), tenantId) &&
+          isTenantManagerOrOwner(tenantId) && incoming().tenantId == existing().tenantId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'branchId', 'workstationId', 'billingType', 'durationMinutes', 'price', 'graceMinutes', 'timeBand', 'active']);
+        allow delete: if isValidId(tenantId) && isValidId(packageId) && isTenantManagerOrOwner(tenantId);
+      }
+
+      // STRICT PRIVACY BOUNDARY: Super Admin does NOT automatically inherit access to customer PII!
+      match /customers/{customerId} {
+        allow get: if isValidId(tenantId) && isValidId(customerId) && isTenantOwnerOrDirectStaff(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOwnerOrDirectStaff(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(customerId) && isValidCustomer(incoming(), tenantId) && isTenantOwnerOrDirectStaff(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(customerId) && isValidCustomer(incoming(), tenantId) &&
+          isTenantOwnerOrDirectStaff(tenantId) && incoming().tenantId == existing().tenantId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'prepaidBalance', 'outstandingBalance', 'totalSessions', 'status', 'updatedAt']);
+        allow delete: if isValidId(tenantId) && isValidId(customerId) && isTenantOwnerOrDirectStaff(tenantId);
+      }
+
+      match /sessions/{sessionId} {
+        allow get: if isValidId(tenantId) && isValidId(sessionId) && isTenantOperator(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOperator(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(sessionId) && isValidSession(incoming(), tenantId) && isTenantOperator(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(sessionId) && isValidSession(incoming(), tenantId) &&
+          isTenantOperator(tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().idempotencyKey == existing().idempotencyKey &&
+          (existing().status != 'ENDED' || isTenantManagerOrOwner(tenantId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['allocatedMinutes', 'remainingSeconds', 'amountCharged', 'status', 'expiresAt', 'endedAt', 'updatedAt']);
+        allow delete: if false;
+      }
+
+      match /payments/{paymentId} {
+        allow get: if isValidId(tenantId) && isValidId(paymentId) && isTenantOperator(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOperator(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(paymentId) && isValidPayment(incoming(), tenantId) && isTenantOperator(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(paymentId) && isValidPayment(incoming(), tenantId) &&
+          isTenantManagerOrOwner(tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().amount == existing().amount &&
+          incoming().idempotencyKey == existing().idempotencyKey &&
+          existing().status != 'REFUNDED' && existing().status != 'REVERSED' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reference']);
+        allow delete: if false;
+      }
+
+      match /commands/{commandId} {
+        allow get: if isValidId(tenantId) && isValidId(commandId) && isTenantOperator(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOperator(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(commandId) && isValidCommand(incoming(), tenantId) && isTenantOperator(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(commandId) && isValidCommand(incoming(), tenantId) &&
+          isTenantOperator(tenantId) &&
+          incoming().tenantId == existing().tenantId &&
+          incoming().nonce == existing().nonce &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acknowledgedAt', 'errorDetails']);
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(tenantId) && isValidId(expenseId) && isTenantManagerOrOwner(tenantId);
+        allow list: if isValidId(tenantId) && isTenantManagerOrOwner(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(expenseId) && isValidExpense(incoming(), tenantId) && isTenantManagerOrOwner(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(expenseId) && isValidExpense(incoming(), tenantId) &&
+          isTenantManagerOrOwner(tenantId) && incoming().tenantId == existing().tenantId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['category', 'description', 'amount', 'paymentMethod', 'incurredDate']);
+        allow delete: if isValidId(tenantId) && isValidId(expenseId) && isTenantManagerOrOwner(tenantId);
+      }
+
+      match /policies/{policyId} {
+        allow get: if isValidId(tenantId) && isValidId(policyId) && isTenantOperator(tenantId);
+        allow list: if isValidId(tenantId) && isTenantOperator(tenantId) && resource.data.tenantId == tenantId;
+        allow create: if isValidId(tenantId) && isValidId(policyId) && isValidPolicy(incoming(), tenantId) && isTenantManagerOrOwner(tenantId);
+        allow update: if isValidId(tenantId) && isValidId(policyId) && isValidPolicy(incoming(), tenantId) &&
+          isTenantManagerOrOwner(tenantId) && incoming().tenantId == existing().tenantId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['scope', 'scopeTargetId', 'scopeTargetName', 'target', 'action', 'notes', 'enabled', 'deploymentStatus', 'version', 'previousAction', 'acknowledgedCount', 'updatedAt', 'updatedBy']);
+        allow delete: if isValidId(tenantId) && isValidId(policyId) && isTenantManagerOrOwner(tenantId);
+      }
+    }
+  }
+}

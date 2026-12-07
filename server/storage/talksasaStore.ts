@@ -846,7 +846,6 @@ class TalkSasaPersistentStore {
       talksasaHost: this.state.hosting.host,
       talksasaRegion: this.state.hosting.region,
       storageEngine: this.state.hosting.storageEngine,
-      superAdminEmail: SADC_SUPER_ADMIN_EMAIL,
       configuredViaEnv: envConfigured,
       claimed,
       requiresFirstRunClaim: !envConfigured && !claimed,

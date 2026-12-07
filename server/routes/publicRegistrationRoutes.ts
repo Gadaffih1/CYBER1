@@ -1,6 +1,6 @@
 import type { Express } from 'express';
 import { z } from 'zod';
-import { hashPassword } from '../security/talksasaAuth.ts';
+import { hashPassword, verifyPasswordHash } from '../security/talksasaAuth.ts';
 import { talksasaStore } from '../storage/talksasaStore.ts';
 
 /**
@@ -81,9 +81,6 @@ export function registerPublicRegistrationRoutes(app: Express): void {
     if (talksasaStore.getPlatformOverview().tenants.some((tenant) => String(tenant.ownerEmail).toLowerCase() === input.email.trim().toLowerCase()) ||
         talksasaStore.getPlatformOverview().tenants.some((tenant) => String(tenant.businessName).toLowerCase() === input.businessName.trim().toLowerCase())) {
       res.status(409).json({ error: 'An account already exists for this owner or business.' }); return;
-    }
-    if (talksasaStore.getPlatformOverview().users?.some((user: { email?: string }) => user.email?.toLowerCase() === input.email.trim().toLowerCase())) {
-      res.status(409).json({ error: 'An account already exists for this email address.' }); return;
     }
 
     const pending = { ...input } as Record<string, unknown>;

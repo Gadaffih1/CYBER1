@@ -6,7 +6,6 @@ export interface TalkSasaAuthStatus {
   talksasaHost: string;
   talksasaRegion: string;
   storageEngine: string;
-  superAdminEmail: string;
   configuredViaEnv: boolean;
   claimed: boolean;
   requiresFirstRunClaim: boolean;

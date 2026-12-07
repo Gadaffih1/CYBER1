@@ -122,7 +122,7 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [sadcModalOpen, setSadcModalOpen] = useState(false);
-  const [sadcEmail, setSadcEmail] = useState('sadc@gadsasystems.co.ke');
+  const [sadcEmail, setSadcEmail] = useState('');
   const [sadcPassword, setSadcPassword] = useState('');
   const [sadcConfirmPassword, setSadcConfirmPassword] = useState('');
   const [sadcBusy, setSadcBusy] = useState(false);
@@ -143,7 +143,6 @@ export default function App() {
     try {
       const status = await talksasaAuthApi.getStatus();
       setAuthStatus(status);
-      setSadcEmail(status.superAdminEmail || 'sadc@gadsasystems.co.ke');
     } catch {
       // Keep graceful defaults if server is restarting
     } finally {
@@ -236,7 +235,7 @@ export default function App() {
   };
 
   const handleOpenSadc = async () => {
-    setSadcError(null); setSadcPassword(''); setSadcConfirmPassword('');
+    setSadcError(null); setSadcEmail(''); setSadcPassword(''); setSadcConfirmPassword('');
     if (userProfile?.role === 'SUPER_ADMIN') { setPortalMode('SUPER_ADMIN'); return; }
     await refreshAuthStatus(); setSadcModalOpen(true);
   };
@@ -249,7 +248,7 @@ export default function App() {
     try {
       const result = isClaimMode ? await talksasaAuthApi.claimSadcSuperAdmin(sadcEmail.trim(), sadcPassword) : await talksasaAuthApi.login(sadcEmail.trim(), sadcPassword);
       setTalkSasaToken(result.token); setAuthStatus(result.hosting); setUserProfile(result.user); setPortalMode('SUPER_ADMIN');
-      setSadcPassword(''); setSadcConfirmPassword(''); setSadcModalOpen(false);
+      setSadcEmail(''); setSadcPassword(''); setSadcConfirmPassword(''); setSadcModalOpen(false);
     } catch (err) { setSadcError(err instanceof Error ? err.message : 'SADC authentication failed.'); }
     finally { setSadcBusy(false); }
   };
@@ -282,9 +281,9 @@ export default function App() {
             <button type="button" onClick={() => setSadcModalOpen(false)} className="p-1.5 rounded-lg text-yellow-200 hover:text-yellow-300 hover:bg-purple-800/80 cursor-pointer" aria-label="Close SADC modal"><X className="w-4 h-4" /></button>
           </div>
           <form onSubmit={handleSadcSubmit} className="p-6 space-y-4">
-            {isClaimMode && <div className="rounded-lg bg-purple-50 border border-purple-200 px-3.5 py-2.5 text-xs text-purple-950 leading-relaxed"><strong>One-time Server Setup:</strong> Set the Super Admin password for <code className="font-mono font-semibold">{sadcEmail}</code>. It will be salted and hashed with <code className="font-mono">scrypt</code> on the server and this claim form will permanently lock once saved.</div>}
+            {isClaimMode && <div className="rounded-lg bg-purple-50 border border-purple-200 px-3.5 py-2.5 text-xs text-purple-950 leading-relaxed"><strong>One-time Server Setup:</strong> Enter the authorized Super Admin email and set the Super Admin password. It will be salted and hashed with <code className="font-mono">scrypt</code> on the server and this claim form will permanently lock once saved.</div>}
             {sadcError && <div className="rounded-lg bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700">{sadcError}</div>}
-            <div className="space-y-1.5"><label className="block text-xs font-semibold text-purple-950">Super Admin Email</label><input type="email" required readOnly={isClaimMode} value={sadcEmail} onChange={(e) => setSadcEmail(e.target.value)} className="w-full rounded-lg border border-purple-200 bg-purple-50/40 px-3 py-2 text-sm font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500" /></div>
+            <div className="space-y-1.5"><label className="block text-xs font-semibold text-purple-950">Super Admin Email</label><input type="email" required autoComplete="username" value={sadcEmail} onChange={(e) => setSadcEmail(e.target.value)} placeholder="Enter Super Admin email" className="w-full rounded-lg border border-purple-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500" /></div>
             <div className="space-y-1.5"><label className="block text-xs font-semibold text-purple-950">{isClaimMode ? 'Set Super Admin Password' : 'Password'}</label><input type="password" required minLength={8} autoComplete={isClaimMode ? 'new-password' : 'current-password'} value={sadcPassword} onChange={(e) => setSadcPassword(e.target.value)} placeholder={isClaimMode ? 'Enter your Super Admin password (min 8 chars)' : 'Enter SADC Super Admin password'} className="w-full rounded-lg border border-purple-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500" /></div>
             {isClaimMode && <div className="space-y-1.5"><label className="block text-xs font-semibold text-purple-950">Confirm Super Admin Password</label><input type="password" required minLength={8} autoComplete="new-password" value={sadcConfirmPassword} onChange={(e) => setSadcConfirmPassword(e.target.value)} placeholder="Re-enter password to confirm" className="w-full rounded-lg border border-purple-200 px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-green-500" /></div>}
             <button type="submit" disabled={sadcBusy} className="w-full py-2.5 rounded-xl bg-green-600 text-white text-sm font-semibold hover:bg-green-500 disabled:opacity-60 transition-colors cursor-pointer">{sadcBusy ? 'Authenticating...' : isClaimMode ? 'Save Password & Enter Super Admin' : 'Sign In to Super Admin'}</button>
